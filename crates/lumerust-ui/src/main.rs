@@ -2,6 +2,7 @@ mod library;
 mod theme;
 mod thumbs;
 mod tray;
+mod updater;
 
 use iced::widget::{
     Space, button, column, container, horizontal_rule, image as img_widget, row, scrollable,
@@ -23,6 +24,11 @@ use thumbs::{
     GnomeBridgeStatus, check_gnome_bridge_status, custom_shader_placeholder,
     install_gnome_bridge_extension, load_or_generate_thumbnail, shader_preview_handle,
     source_cache_key, sync_gnome_wallpaper,
+};
+use updater::{
+    CURRENT_VERSION, InstallKind, UpdateCheckResult, UpdateInfo, check_for_updates,
+    detect_install_kind, download_and_install_update, format_mb, open_url_in_browser,
+    relaunch_application,
 };
 
 const MAX_CONCURRENT_THUMBS: usize = 4;
@@ -147,6 +153,12 @@ enum Message {
     ToggleSyncSystemWallpaper(bool),
     SystemWallpaperSynced(Result<String, String>),
     DismissToast,
+    CheckUpdates,
+    UpdateChecked(Result<UpdateCheckResult, String>),
+    StartUpdate,
+    UpdateInstalled(Result<String, String>),
+    OpenReleaseUrl(String),
+    RestartAfterUpdate,
     TogglePlaylist(bool),
     ToggleShuffle(bool),
     SetPlaylistInterval(u64),
@@ -154,6 +166,17 @@ enum Message {
     PlaylistPrev,
     PlaylistClear,
     PlaylistRemoveAt(usize),
+}
+
+#[derive(Debug, Clone)]
+enum UpdateState {
+    Idle,
+    Checking,
+    UpToDate { latest: String },
+    Available(UpdateInfo),
+    Installing(UpdateInfo),
+    Installed(String),
+    Error(String),
 }
 
 struct LumeUi {
@@ -168,6 +191,8 @@ struct LumeUi {
     pending_thumbs: VecDeque<(String, PathBuf, WallpaperKind)>,
     loading_thumbs: usize,
     bridge_status: GnomeBridgeStatus,
+    install_kind: InstallKind,
+    update_state: UpdateState,
     search_query: String,
     media_filter: MediaFilter,
     target_monitor: Option<String>,
@@ -199,6 +224,8 @@ impl LumeUi {
             pending_thumbs: VecDeque::new(),
             loading_thumbs: 0,
             bridge_status,
+            install_kind: detect_install_kind(),
+            update_state: UpdateState::Idle,
             search_query: String::new(),
             media_filter: MediaFilter::All,
             target_monitor: None,
@@ -211,6 +238,7 @@ impl LumeUi {
         let mut tasks = vec![
             Task::perform(fetch_status(), Message::StatusLoaded),
             Task::perform(fetch_config(), Message::ConfigLoaded),
+            Task::perform(check_for_updates(), Message::UpdateChecked),
         ];
         tasks.extend(thumb_tasks);
 
@@ -302,6 +330,62 @@ impl LumeUi {
                 self.toast = None;
                 Task::none()
             }
+            Message::CheckUpdates => {
+                self.update_state = UpdateState::Checking;
+                Task::perform(check_for_updates(), Message::UpdateChecked)
+            }
+            Message::UpdateChecked(res) => {
+                match res {
+                    Ok(UpdateCheckResult::UpToDate { latest }) => {
+                        self.update_state = UpdateState::UpToDate { latest };
+                    }
+                    Ok(UpdateCheckResult::Available(info)) => {
+                        self.update_state = UpdateState::Available(info);
+                    }
+                    Err(err) => {
+                        if matches!(self.update_state, UpdateState::Checking) {
+                            self.update_state = UpdateState::Error(err);
+                        }
+                    }
+                }
+                Task::none()
+            }
+            Message::StartUpdate => {
+                if let UpdateState::Available(info) = self.update_state.clone() {
+                    self.update_state = UpdateState::Installing(info.clone());
+                    Task::perform(
+                        download_and_install_update(info),
+                        Message::UpdateInstalled,
+                    )
+                } else {
+                    Task::none()
+                }
+            }
+            Message::UpdateInstalled(res) => {
+                match res {
+                    Ok(msg) => {
+                        self.update_state = UpdateState::Installed(msg.clone());
+                        self.toast = Some(msg);
+                    }
+                    Err(err) => {
+                        self.update_state = UpdateState::Error(err.clone());
+                        self.toast = Some(err);
+                    }
+                }
+                Task::none()
+            }
+            Message::OpenReleaseUrl(url) => {
+                open_url_in_browser(&url);
+                Task::none()
+            }
+            Message::RestartAfterUpdate => Task::perform(
+                async {
+                    let _ = IpcClient::default().send(&IpcRequest::Shutdown).await;
+                    tokio::time::sleep(std::time::Duration::from_millis(250)).await;
+                    relaunch_application();
+                },
+                |_| Message::DismissToast,
+            ),
             Message::ConfigLoaded(Ok(cfg)) => {
                 self.config = cfg;
                 Task::none()
@@ -735,6 +819,80 @@ impl LumeUi {
                 .width(Length::Fill)
                 .style(theme::notice_style),
             );
+        }
+
+        match &self.update_state {
+            UpdateState::Available(info) => {
+                let size_str = info
+                    .asset
+                    .as_ref()
+                    .map(|a| format!(" · {} ({})", info.install_kind.label(), format_mb(a.size_bytes)))
+                    .unwrap_or_default();
+                let mut action_row = row![
+                    text(format!("LumeRust v{} is available{size_str}", info.version))
+                        .size(12)
+                        .color(theme::TEXT_PRIMARY),
+                    Space::with_width(Length::Fill),
+                    button(text("Release notes").size(12))
+                        .padding([6, 10])
+                        .style(theme::ghost_button)
+                        .on_press(Message::OpenReleaseUrl(info.html_url.clone())),
+                ]
+                .spacing(8)
+                .align_y(Alignment::Center);
+
+                if info.asset.is_some() {
+                    action_row = action_row.push(
+                        button(text("Update now").size(12))
+                            .padding([6, 14])
+                            .style(theme::primary_button)
+                            .on_press(Message::StartUpdate),
+                    );
+                }
+
+                body = body.push(
+                    container(action_row)
+                        .padding([10, 14])
+                        .width(Length::Fill)
+                        .style(theme::notice_style),
+                );
+            }
+            UpdateState::Installing(info) => {
+                body = body.push(
+                    container(
+                        text(format!(
+                            "Downloading & verifying LumeRust v{} ({})...",
+                            info.version,
+                            info.install_kind.label()
+                        ))
+                        .size(12)
+                        .color(theme::TEXT_SECONDARY),
+                    )
+                    .padding([10, 14])
+                    .width(Length::Fill)
+                    .style(theme::notice_style),
+                );
+            }
+            UpdateState::Installed(msg) => {
+                body = body.push(
+                    container(
+                        row![
+                            text(msg).size(12).color(theme::TEXT_PRIMARY),
+                            Space::with_width(Length::Fill),
+                            button(text("Restart LumeRust").size(12))
+                                .padding([6, 14])
+                                .style(theme::primary_button)
+                                .on_press(Message::RestartAfterUpdate),
+                        ]
+                        .spacing(12)
+                        .align_y(Alignment::Center),
+                    )
+                    .padding([10, 14])
+                    .width(Length::Fill)
+                    .style(theme::notice_style),
+                );
+            }
+            _ => {}
         }
 
         if let Some(ref msg) = self.toast {
@@ -1506,7 +1664,83 @@ impl LumeUi {
         .width(Length::Fill)
         .style(theme::card_style);
 
-        column![header, rendering_card, audio_card, pause_card, desktop_card]
+        let update_status_text = match &self.update_state {
+            UpdateState::Idle => format!("Current version v{CURRENT_VERSION} · {}", self.install_kind.label()),
+            UpdateState::Checking => "Checking GitHub Releases...".to_string(),
+            UpdateState::UpToDate { latest } => {
+                format!("Up to date (v{latest}) · {}", self.install_kind.label())
+            }
+            UpdateState::Available(info) => format!(
+                "Update available: v{} · {}",
+                info.version,
+                info.install_kind.label()
+            ),
+            UpdateState::Installing(info) => {
+                format!("Downloading & verifying v{}...", info.version)
+            }
+            UpdateState::Installed(msg) => msg.clone(),
+            UpdateState::Error(err) => format!("Update check failed: {err}"),
+        };
+
+        let mut update_actions = row![
+            column![
+                text("Software update").size(13).color(theme::TEXT_PRIMARY),
+                text(update_status_text).size(11).color(theme::TEXT_MUTED),
+            ]
+            .spacing(2)
+            .width(Length::Fill),
+        ]
+        .spacing(8)
+        .align_y(Alignment::Center);
+
+        match &self.update_state {
+            UpdateState::Checking | UpdateState::Installing(_) => {}
+            UpdateState::Available(info) => {
+                update_actions = update_actions.push(
+                    button(text("Release notes").size(12))
+                        .padding([7, 12])
+                        .style(theme::ghost_button)
+                        .on_press(Message::OpenReleaseUrl(info.html_url.clone())),
+                );
+                if info.asset.is_some() {
+                    update_actions = update_actions.push(
+                        button(text(format!("Install v{}", info.version)).size(12))
+                            .padding([7, 14])
+                            .style(theme::primary_button)
+                            .on_press(Message::StartUpdate),
+                    );
+                }
+            }
+            UpdateState::Installed(_) => {
+                update_actions = update_actions.push(
+                    button(text("Restart app").size(12))
+                        .padding([7, 14])
+                        .style(theme::primary_button)
+                        .on_press(Message::RestartAfterUpdate),
+                );
+            }
+            _ => {
+                update_actions = update_actions.push(
+                    button(text("Check for updates").size(12))
+                        .padding([7, 12])
+                        .style(theme::secondary_button)
+                        .on_press(Message::CheckUpdates),
+                );
+            }
+        }
+
+        let updates_card = container(
+            column![
+                text("Updates").size(15).color(theme::TEXT_PRIMARY),
+                update_actions,
+            ]
+            .spacing(14),
+        )
+        .padding(20)
+        .width(Length::Fill)
+        .style(theme::card_style);
+
+        column![header, rendering_card, audio_card, pause_card, desktop_card, updates_card]
             .spacing(16)
             .into()
     }

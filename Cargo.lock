@@ -2192,6 +2192,8 @@ dependencies = [
  "image 0.25.10",
  "ksni",
  "lumerust-core",
+ "serde",
+ "serde_json",
  "tokio",
  "tracing",
  "tracing-subscriber",
