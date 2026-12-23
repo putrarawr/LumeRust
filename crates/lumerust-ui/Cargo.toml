@@ -1,0 +1,17 @@
+[package]
+name = "lumerust-ui"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+authors.workspace = true
+repository.workspace = true
+description = "Native pure-Rust Iced GUI and System Tray for LumeRust"
+
+[dependencies]
+anyhow.workspace = true
+iced.workspace = true
+ksni.workspace = true
+tokio.workspace = true
+tracing.workspace = true
+tracing-subscriber.workspace = true
+lumerust-core.workspace = true

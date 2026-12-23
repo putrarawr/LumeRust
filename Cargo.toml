@@ -1,0 +1,42 @@
+[workspace]
+resolver = "2"
+members = [
+    "crates/lumerust-core",
+    "crates/lumerustd",
+    "crates/lumerust-cli",
+    "crates/lumerust-ui",
+]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+license = "MIT"
+authors = ["putrarawr"]
+repository = "https://github.com/putrarawr/LumeRust"
+description = "Lightweight, modular live wallpaper engine for Linux written in Rust"
+
+[workspace.dependencies]
+anyhow = "1.0"
+thiserror = "2.0"
+serde = { version = "1.0", features = ["derive"] }
+serde_json = "1.0"
+toml = "0.8"
+tokio = { version = "1.44", features = ["full"] }
+tracing = "0.1"
+tracing-subscriber = { version = "0.3", features = ["env-filter"] }
+dirs = "6.0"
+clap = { version = "4.5", features = ["derive"] }
+bytemuck = { version = "1.22", features = ["derive"] }
+image = { version = "0.25", default-features = false, features = ["png", "jpeg", "webp", "gif"] }
+wgpu = "24.0"
+winit = "0.30"
+zbus = "5.5"
+ksni = "0.3"
+iced = { version = "0.13", features = ["tokio"] }
+lumerust-core = { path = "crates/lumerust-core" }
+
+[profile.release]
+lto = "thin"
+codegen-units = 1
+strip = "symbols"
+opt-level = 3

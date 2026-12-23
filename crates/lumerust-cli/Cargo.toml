@@ -1,0 +1,19 @@
+[package]
+name = "lumerust-cli"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+authors.workspace = true
+repository.workspace = true
+description = "CLI controller for the LumeRust live wallpaper daemon"
+
+[[bin]]
+name = "lumerust"
+path = "src/main.rs"
+
+[dependencies]
+anyhow.workspace = true
+clap.workspace = true
+serde_json.workspace = true
+tokio.workspace = true
+lumerust-core.workspace = true

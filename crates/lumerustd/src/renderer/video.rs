@@ -1,0 +1,281 @@
+use anyhow::{Context, Result};
+use std::io::Read;
+use std::path::{Path, PathBuf};
+use std::process::{Child, Command, Stdio};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex};
+use std::thread::{self, JoinHandle};
+use tracing::{info, warn};
+
+pub struct VideoFrame {
+    pub width: u32,
+    pub height: u32,
+    pub rgba: Vec<u8>,
+}
+
+/// Hardware-accelerated looping video decoder using GStreamer (VA-API/NVDEC auto)
+/// with seamless FFmpeg fallback. Streams RGBA frames into a lock-light latest-frame
+/// slot so the wgpu render loop never stalls.
+pub struct VideoPlayer {
+    path: PathBuf,
+    width: u32,
+    height: u32,
+    fps: u32,
+    hardware_decode: bool,
+    muted: bool,
+    volume: f32,
+    running: Arc<AtomicBool>,
+    paused: Arc<AtomicBool>,
+    latest_frame: Arc<Mutex<Option<VideoFrame>>>,
+    worker: Option<JoinHandle<()>>,
+}
+
+impl VideoPlayer {
+    pub fn start(
+        path: &Path,
+        target_width: u32,
+        target_height: u32,
+        fps: u32,
+        hardware_decode: bool,
+        muted: bool,
+        volume: f32,
+    ) -> Result<Self> {
+        let width = target_width.clamp(320, 3840) & !1;
+        let height = target_height.clamp(180, 2160) & !1;
+        let running = Arc::new(AtomicBool::new(true));
+        let paused = Arc::new(AtomicBool::new(false));
+        let latest_frame = Arc::new(Mutex::new(None));
+
+        let mut player = Self {
+            path: path.to_path_buf(),
+            width,
+            height,
+            fps: fps.clamp(5, 60),
+            hardware_decode,
+            muted,
+            volume: volume.clamp(0.0, 1.0),
+            running,
+            paused,
+            latest_frame,
+            worker: None,
+        };
+        player.spawn_worker()?;
+        Ok(player)
+    }
+
+    pub fn set_paused(&self, paused: bool) {
+        self.paused.store(paused, Ordering::Relaxed);
+    }
+
+    pub fn reconfigure_audio(&mut self, muted: bool, volume: f32) -> Result<()> {
+        let vol = volume.clamp(0.0, 1.0);
+        if self.muted == muted && (self.volume - vol).abs() < 0.01 {
+            return Ok(());
+        }
+        self.muted = muted;
+        self.volume = vol;
+        self.restart()
+    }
+
+    pub fn restart(&mut self) -> Result<()> {
+        self.stop_worker();
+        self.running = Arc::new(AtomicBool::new(true));
+        self.spawn_worker()
+    }
+
+    pub fn take_latest_frame(&self) -> Option<VideoFrame> {
+        self.latest_frame.lock().ok()?.take()
+    }
+
+    fn spawn_worker(&mut self) -> Result<()> {
+        let path = self.path.clone();
+        let width = self.width;
+        let height = self.height;
+        let fps = self.fps;
+        let hardware_decode = self.hardware_decode;
+        let muted = self.muted;
+        let volume = self.volume;
+        let running = Arc::clone(&self.running);
+        let paused = Arc::clone(&self.paused);
+        let latest_frame = Arc::clone(&self.latest_frame);
+
+        let use_gst = command_exists("gst-launch-1.0");
+        let use_ffmpeg = command_exists("ffmpeg");
+        if !use_gst && !use_ffmpeg {
+            anyhow::bail!("Neither `gst-launch-1.0` nor `ffmpeg` is installed for video decoding.");
+        }
+
+        let handle = thread::Builder::new()
+            .name("lumerust-video".into())
+            .spawn(move || {
+                let frame_bytes = (width as usize) * (height as usize) * 4;
+                let mut buf = vec![0u8; frame_bytes];
+
+                while running.load(Ordering::Relaxed) {
+                    if paused.load(Ordering::Relaxed) {
+                        thread::sleep(std::time::Duration::from_millis(80));
+                        continue;
+                    }
+
+                    let child_res = if use_gst {
+                        spawn_gstreamer(&path, width, height, fps, muted, volume)
+                    } else {
+                        spawn_ffmpeg(&path, width, height, fps, hardware_decode)
+                    };
+
+                    let mut child = match child_res {
+                        Ok(c) => c,
+                        Err(err) => {
+                            warn!("Video decoder spawn failed: {err:#}");
+                            thread::sleep(std::time::Duration::from_secs(1));
+                            continue;
+                        }
+                    };
+
+                    let Some(mut stdout) = child.stdout.take() else {
+                        let _ = child.kill();
+                        let _ = child.wait();
+                        break;
+                    };
+
+                    while running.load(Ordering::Relaxed) {
+                        if paused.load(Ordering::Relaxed) {
+                            let _ = child.kill();
+                            break;
+                        }
+                        if stdout.read_exact(&mut buf).is_err() {
+                            break;
+                        }
+                        if let Ok(mut slot) = latest_frame.lock() {
+                            *slot = Some(VideoFrame {
+                                width,
+                                height,
+                                rgba: buf.clone(),
+                            });
+                        }
+                    }
+
+                    let _ = child.kill();
+                    let _ = child.wait();
+                }
+            })
+            .context("Failed to spawn video decoder thread")?;
+
+        self.worker = Some(handle);
+        Ok(())
+    }
+
+    fn stop_worker(&mut self) {
+        self.running.store(false, Ordering::Relaxed);
+        if let Some(handle) = self.worker.take() {
+            let _ = handle.join();
+        }
+    }
+}
+
+impl Drop for VideoPlayer {
+    fn drop(&mut self) {
+        self.stop_worker();
+    }
+}
+
+fn command_exists(name: &str) -> bool {
+    Command::new("sh")
+        .arg("-c")
+        .arg(format!("command -v {name} >/dev/null 2>&1"))
+        .status()
+        .map(|s| s.success())
+        .unwrap_or(false)
+}
+
+fn spawn_gstreamer(
+    path: &Path,
+    width: u32,
+    height: u32,
+    fps: u32,
+    muted: bool,
+    volume: f32,
+) -> Result<Child> {
+    let uri = format!("file://{}", path.display());
+    info!(
+        "Starting GStreamer VA-API video pipeline for {} ({}x{} @ {}fps, muted={})",
+        path.display(),
+        width,
+        height,
+        fps,
+        muted
+    );
+
+    let mut args = vec![
+        "-q".to_string(),
+        "uridecodebin".to_string(),
+        format!("uri={uri}"),
+        "name=dec".to_string(),
+        "dec.".to_string(),
+        "!".to_string(),
+        "queue".to_string(),
+        "!".to_string(),
+        "videoconvert".to_string(),
+        "!".to_string(),
+        "videoscale".to_string(),
+        "!".to_string(),
+        "videorate".to_string(),
+        "!".to_string(),
+        format!("video/x-raw,format=RGBA,width={width},height={height},framerate={fps}/1"),
+        "!".to_string(),
+        "fdsink".to_string(),
+        "fd=1".to_string(),
+    ];
+
+    if !muted && volume > 0.01 {
+        args.extend([
+            "dec.".to_string(),
+            "!".to_string(),
+            "queue".to_string(),
+            "!".to_string(),
+            "audioconvert".to_string(),
+            "!".to_string(),
+            "volume".to_string(),
+            format!("volume={volume:.2}"),
+            "!".to_string(),
+            "autoaudiosink".to_string(),
+        ]);
+    }
+
+    Command::new("gst-launch-1.0")
+        .args(&args)
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null())
+        .spawn()
+        .context("Failed to launch gst-launch-1.0")
+}
+
+fn spawn_ffmpeg(
+    path: &Path,
+    width: u32,
+    height: u32,
+    fps: u32,
+    hardware_decode: bool,
+) -> Result<Child> {
+    let mut cmd = Command::new("ffmpeg");
+    cmd.args(["-loglevel", "error", "-stream_loop", "-1"]);
+    if hardware_decode {
+        cmd.args(["-hwaccel", "auto"]);
+    }
+    cmd.arg("-i")
+        .arg(path)
+        .args([
+            "-an",
+            "-vf",
+            &format!("fps={fps},scale={width}:{height}:flags=fast_bilinear"),
+            "-pix_fmt",
+            "rgba",
+            "-f",
+            "rawvideo",
+            "pipe:1",
+        ])
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null());
+
+    cmd.spawn().context("Failed to launch ffmpeg")
+}

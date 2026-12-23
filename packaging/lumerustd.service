@@ -1,0 +1,15 @@
+[Unit]
+Description=LumeRust Live Wallpaper Daemon
+Documentation=https://github.com/putrarawr/LumeRust
+After=graphical-session.target
+PartOf=graphical-session.target
+
+[Service]
+Type=simple
+ExecStart=%h/.local/bin/lumerustd
+Restart=on-failure
+RestartSec=2
+Environment=RUST_LOG=info
+
+[Install]
+WantedBy=graphical-session.target

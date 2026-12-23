@@ -1,0 +1,8 @@
+{
+  "uuid": "lumerust-bridge@putrarawr.github.io",
+  "name": "LumeRust Bridge",
+  "description": "Pins the LumeRust wallpaper surface behind desktop icons on GNOME Wayland and reports fullscreen/maximized windows for smart auto-pause.",
+  "shell-version": ["45", "46", "47", "48", "49", "50"],
+  "version": 1,
+  "url": "https://github.com/putrarawr/LumeRust"
+}

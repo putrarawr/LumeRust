@@ -1,0 +1,621 @@
+mod backend;
+mod renderer;
+mod smart_pause;
+
+use anyhow::Result;
+use backend::{DisplayBackend, detect_backend};
+use lumerust_core::{
+    Config, DaemonStatus, IpcRequest, IpcResponse, PlaylistController, ScaleMode, WallpaperSource,
+    socket_path,
+};
+use renderer::LumeRenderer;
+use smart_pause::{PauseSignals, run_smart_pause_watcher};
+use std::collections::HashMap;
+use std::sync::{Arc, RwLock};
+use std::time::{Duration, Instant};
+use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
+use tokio::net::UnixListener;
+use tracing::{error, info, warn};
+use winit::application::ApplicationHandler;
+use winit::event::WindowEvent;
+use winit::event_loop::{ActiveEventLoop, ControlFlow, EventLoop, EventLoopProxy};
+use winit::window::{Window, WindowId};
+
+#[derive(Debug, Clone)]
+enum DaemonEvent {
+    ApplyWallpaper {
+        source: WallpaperSource,
+        monitor: Option<String>,
+    },
+    ApplyScale(ScaleMode),
+    ApplyAudio,
+    RefreshPauseState,
+    ReloadConfig,
+    Shutdown,
+}
+
+struct SharedState {
+    config: Config,
+    backend_name: String,
+    monitors: Vec<String>,
+    playlist: PlaylistController,
+    signals: Arc<RwLock<PauseSignals>>,
+}
+
+struct MonitorSurface {
+    name: String,
+    window: Arc<Window>,
+    renderer: LumeRenderer,
+}
+
+struct LumeApp {
+    backend: Box<dyn DisplayBackend>,
+    shared: Arc<RwLock<SharedState>>,
+    surfaces: HashMap<WindowId, MonitorSurface>,
+    last_frame: Instant,
+    paused: bool,
+}
+
+impl LumeApp {
+    fn sync_pause_and_audio(&mut self) {
+        let (paused, effective_muted, volume) = {
+            let guard = self.shared.read().expect("shared state lock");
+            let signals = guard.signals.read().expect("signals lock");
+            let paused = signals
+                .effective_pause_reason(&guard.config.smart_pause)
+                .is_some();
+            let auto_muted =
+                guard.config.audio.auto_mute_on_other_audio && signals.other_audio_playing;
+            let effective_muted = guard.config.audio.muted || auto_muted || paused;
+            (paused, effective_muted, guard.config.audio.volume)
+        };
+
+        if self.paused != paused {
+            self.paused = paused;
+            info!(
+                "LumeRust playback state: {}",
+                if paused { "paused" } else { "playing" }
+            );
+        }
+
+        for surf in self.surfaces.values_mut() {
+            surf.renderer.set_paused(paused);
+            surf.renderer.set_audio(effective_muted, volume);
+        }
+    }
+}
+
+impl ApplicationHandler<DaemonEvent> for LumeApp {
+    fn resumed(&mut self, event_loop: &ActiveEventLoop) {
+        if !self.surfaces.is_empty() {
+            return;
+        }
+
+        let monitors: Vec<_> = event_loop.available_monitors().collect();
+        let (cfg_snapshot, monitor_names) = {
+            let mut guard = self.shared.write().expect("shared state lock");
+            let names: Vec<String> = if monitors.is_empty() {
+                vec!["default".to_string()]
+            } else {
+                monitors
+                    .iter()
+                    .enumerate()
+                    .map(|(idx, m)| m.name().unwrap_or_else(|| format!("monitor-{idx}")))
+                    .collect()
+            };
+            guard.monitors = names.clone();
+            (guard.config.clone(), names)
+        };
+
+        let target_count = monitor_names.len().max(1);
+        for idx in 0..target_count {
+            let mon_name = monitor_names
+                .get(idx)
+                .cloned()
+                .unwrap_or_else(|| format!("monitor-{idx}"));
+
+            let mut attrs = self.backend.configure_window(Window::default_attributes());
+            if let Some(mon) = monitors.get(idx) {
+                attrs = attrs.with_fullscreen(Some(winit::window::Fullscreen::Borderless(Some(
+                    mon.clone(),
+                ))));
+            }
+
+            match event_loop.create_window(attrs) {
+                Ok(win) => {
+                    let window = Arc::new(win);
+                    let wid = window.id();
+                    let source = cfg_snapshot.wallpaper_for_monitor(&mon_name);
+                    match LumeRenderer::new(
+                        Arc::clone(&window),
+                        source,
+                        &cfg_snapshot.performance,
+                        &cfg_snapshot.audio,
+                    ) {
+                        Ok(renderer) => {
+                            info!(
+                                "Initialized wallpaper surface on monitor '{mon_name}' ({})",
+                                source.label()
+                            );
+                            self.surfaces.insert(
+                                wid,
+                                MonitorSurface {
+                                    name: mon_name,
+                                    window,
+                                    renderer,
+                                },
+                            );
+                        }
+                        Err(err) => {
+                            error!("Failed to initialize wgpu renderer for '{mon_name}': {err:#}");
+                        }
+                    }
+                }
+                Err(err) => {
+                    error!("Failed to create surface window for '{mon_name}': {err:#}");
+                }
+            }
+        }
+
+        self.sync_pause_and_audio();
+    }
+
+    fn user_event(&mut self, event_loop: &ActiveEventLoop, event: DaemonEvent) {
+        match event {
+            DaemonEvent::ApplyWallpaper { source, monitor } => {
+                let (perf, audio) = {
+                    let guard = self.shared.read().expect("shared state lock");
+                    (guard.config.performance.clone(), guard.config.audio.clone())
+                };
+                for surf in self.surfaces.values_mut() {
+                    if monitor.as_deref().is_none_or(|m| m == surf.name) {
+                        if let Err(err) = surf.renderer.set_source(&source, &perf, &audio) {
+                            warn!("Failed to switch wallpaper on '{}': {err:#}", surf.name);
+                        } else {
+                            surf.window.request_redraw();
+                        }
+                    }
+                }
+            }
+            DaemonEvent::ApplyScale(scale) => {
+                for surf in self.surfaces.values_mut() {
+                    surf.renderer.set_scale_mode(scale);
+                    surf.window.request_redraw();
+                }
+            }
+            DaemonEvent::ApplyAudio | DaemonEvent::RefreshPauseState => {
+                self.sync_pause_and_audio();
+                if !self.paused {
+                    for surf in self.surfaces.values() {
+                        surf.window.request_redraw();
+                    }
+                }
+            }
+            DaemonEvent::ReloadConfig => {
+                let cfg = self.shared.read().expect("shared state lock").config.clone();
+                for surf in self.surfaces.values_mut() {
+                    let source = cfg.wallpaper_for_monitor(&surf.name);
+                    let _ = surf
+                        .renderer
+                        .set_source(source, &cfg.performance, &cfg.audio);
+                    surf.window.request_redraw();
+                }
+                self.sync_pause_and_audio();
+            }
+            DaemonEvent::Shutdown => {
+                info!("Shutdown signal received, exiting lumerustd.");
+                event_loop.exit();
+            }
+        }
+    }
+
+    fn window_event(
+        &mut self,
+        event_loop: &ActiveEventLoop,
+        window_id: WindowId,
+        event: WindowEvent,
+    ) {
+        match event {
+            WindowEvent::CloseRequested => {
+                event_loop.exit();
+            }
+            WindowEvent::Resized(size) => {
+                if let Some(surf) = self.surfaces.get_mut(&window_id) {
+                    surf.renderer.resize(size.width, size.height);
+                }
+            }
+            WindowEvent::RedrawRequested => {
+                if self.paused {
+                    return;
+                }
+                if let Some(surf) = self.surfaces.get_mut(&window_id)
+                    && let Err(err) = surf.renderer.render()
+                {
+                    warn!("Render error on '{}': {err:#}", surf.name);
+                }
+            }
+            _ => {}
+        }
+    }
+
+    fn about_to_wait(&mut self, event_loop: &ActiveEventLoop) {
+        if self.paused {
+            event_loop.set_control_flow(ControlFlow::Wait);
+            return;
+        }
+
+        let fps = {
+            let guard = self.shared.read().expect("shared state lock");
+            guard.config.performance.fps_cap.max(5)
+        };
+        let frame_interval = Duration::from_secs_f64(1.0 / f64::from(fps));
+        let now = Instant::now();
+        let next_tick = self.last_frame + frame_interval;
+
+        if now >= next_tick {
+            self.last_frame = now;
+            for surf in self.surfaces.values() {
+                surf.window.request_redraw();
+            }
+            event_loop.set_control_flow(ControlFlow::WaitUntil(now + frame_interval));
+        } else {
+            event_loop.set_control_flow(ControlFlow::WaitUntil(next_tick));
+        }
+    }
+}
+
+fn main() -> Result<()> {
+    tracing_subscriber::fmt()
+        .with_env_filter(
+            tracing_subscriber::EnvFilter::try_from_default_env()
+                .unwrap_or_else(|_| tracing_subscriber::EnvFilter::new("info")),
+        )
+        .init();
+
+    let config = Config::load_default().unwrap_or_else(|err| {
+        warn!("Failed to load config ({err:#}), using defaults");
+        Config::default()
+    });
+
+    let backend = detect_backend(&config.backend);
+    info!("Starting lumerustd with backend: {}", backend.name());
+    info!("Hint: {}", backend.setup_hint());
+
+    let signals = Arc::new(RwLock::new(PauseSignals::default()));
+    let playlist = PlaylistController::from_config(&config.playlist);
+    let shared = Arc::new(RwLock::new(SharedState {
+        config,
+        backend_name: backend.kind().to_string(),
+        monitors: vec!["default".to_string()],
+        playlist,
+        signals: Arc::clone(&signals),
+    }));
+
+    let event_loop = EventLoop::<DaemonEvent>::with_user_event().build()?;
+    let proxy = event_loop.create_proxy();
+
+    // Background Tokio runtime for IPC server, D-Bus smart pause watcher, and playlist ticker
+    let bg_shared = Arc::clone(&shared);
+    let bg_proxy = proxy.clone();
+    std::thread::Builder::new()
+        .name("lumerust-runtime".into())
+        .spawn(move || {
+            let rt = tokio::runtime::Builder::new_multi_thread()
+                .worker_threads(2)
+                .enable_all()
+                .build()
+                .expect("tokio runtime");
+
+            rt.block_on(async move {
+                let ipc_shared = Arc::clone(&bg_shared);
+                let ipc_proxy = bg_proxy.clone();
+                let ipc_task = tokio::spawn(run_ipc_server(ipc_shared, ipc_proxy));
+
+                let pause_signals = Arc::clone(&signals);
+                let pause_proxy = bg_proxy.clone();
+                let pause_task = tokio::spawn(run_smart_pause_watcher(
+                    pause_signals,
+                    Arc::new(move || {
+                        let _ = pause_proxy.send_event(DaemonEvent::RefreshPauseState);
+                    }),
+                ));
+
+                let pl_shared = Arc::clone(&bg_shared);
+                let pl_proxy = bg_proxy.clone();
+                let playlist_task = tokio::spawn(run_playlist_loop(pl_shared, pl_proxy));
+
+                let _ = tokio::join!(ipc_task, pause_task, playlist_task);
+            });
+        })?;
+
+    let mut app = LumeApp {
+        backend,
+        shared,
+        surfaces: HashMap::new(),
+        last_frame: Instant::now(),
+        paused: false,
+    };
+
+    event_loop.run_app(&mut app)?;
+
+    let sock = socket_path();
+    let _ = std::fs::remove_file(sock);
+    Ok(())
+}
+
+async fn run_playlist_loop(shared: Arc<RwLock<SharedState>>, proxy: EventLoopProxy<DaemonEvent>) {
+    let mut ticker = tokio::time::interval(Duration::from_secs(10));
+    loop {
+        ticker.tick().await;
+        let next = {
+            let mut guard = shared.write().expect("shared state lock");
+            guard.playlist.tick()
+        };
+        if let Some(source) = next {
+            {
+                let mut guard = shared.write().expect("shared state lock");
+                guard.config.default_wallpaper = source.clone();
+                let _ = guard.config.save_default();
+            }
+            info!("Playlist auto-switched wallpaper to {}", source.label());
+            let _ = proxy.send_event(DaemonEvent::ApplyWallpaper {
+                source,
+                monitor: None,
+            });
+        }
+    }
+}
+
+async fn run_ipc_server(shared: Arc<RwLock<SharedState>>, proxy: EventLoopProxy<DaemonEvent>) {
+    let path = socket_path();
+    if path.exists() {
+        let _ = std::fs::remove_file(&path);
+    }
+    let listener = match UnixListener::bind(&path) {
+        Ok(l) => {
+            info!("IPC server listening at {}", path.display());
+            l
+        }
+        Err(err) => {
+            error!("Failed to bind IPC socket {}: {err:#}", path.display());
+            return;
+        }
+    };
+
+    loop {
+        let Ok((stream, _)) = listener.accept().await else {
+            continue;
+        };
+        let shared = Arc::clone(&shared);
+        let proxy = proxy.clone();
+        tokio::spawn(async move {
+            let (read_half, mut write_half) = stream.into_split();
+            let mut reader = BufReader::new(read_half);
+            let mut line = String::new();
+            if reader.read_line(&mut line).await.is_err() {
+                return;
+            }
+            let response = match serde_json::from_str::<IpcRequest>(line.trim()) {
+                Ok(req) => handle_ipc_request(req, &shared, &proxy),
+                Err(err) => IpcResponse::Error {
+                    message: format!("Malformed IPC request: {err}"),
+                },
+            };
+            if let Ok(mut out) = serde_json::to_string(&response) {
+                out.push('\n');
+                let _ = write_half.write_all(out.as_bytes()).await;
+            }
+        });
+    }
+}
+
+fn handle_ipc_request(
+    request: IpcRequest,
+    shared: &Arc<RwLock<SharedState>>,
+    proxy: &EventLoopProxy<DaemonEvent>,
+) -> IpcResponse {
+    match request {
+        IpcRequest::Ping => IpcResponse::Ok {
+            message: "pong".to_string(),
+        },
+        IpcRequest::Status => {
+            let guard = shared.read().expect("shared state lock");
+            let signals = guard.signals.read().expect("signals lock");
+            let pause_reason = signals
+                .effective_pause_reason(&guard.config.smart_pause)
+                .map(|s| s.to_string());
+            IpcResponse::Status {
+                data: DaemonStatus {
+                    running: true,
+                    backend: guard.backend_name.clone(),
+                    paused: pause_reason.is_some(),
+                    pause_reason,
+                    active_wallpaper: guard.config.default_wallpaper.clone(),
+                    monitors: guard.monitors.clone(),
+                    fps_cap: guard.config.performance.fps_cap,
+                    muted: guard.config.audio.muted,
+                    volume: guard.config.audio.volume,
+                    playlist_enabled: guard.playlist.is_enabled(),
+                    playlist_len: guard.playlist.len(),
+                },
+            }
+        }
+        IpcRequest::GetConfig => {
+            let guard = shared.read().expect("shared state lock");
+            IpcResponse::Config {
+                config: guard.config.clone(),
+            }
+        }
+        IpcRequest::SetWallpaper { source, monitor } => {
+            {
+                let mut guard = shared.write().expect("shared state lock");
+                if let Some(ref mon) = monitor {
+                    guard.config.monitors.insert(mon.clone(), source.clone());
+                } else {
+                    guard.config.default_wallpaper = source.clone();
+                }
+                let _ = guard.config.save_default();
+            }
+            let label = source.label();
+            let _ = proxy.send_event(DaemonEvent::ApplyWallpaper { source, monitor });
+            IpcResponse::Ok {
+                message: format!("Wallpaper set to {label}"),
+            }
+        }
+        IpcRequest::SetShader { shader, monitor } => {
+            let source = WallpaperSource::BuiltinShader { shader };
+            handle_ipc_request(IpcRequest::SetWallpaper { source, monitor }, shared, proxy)
+        }
+        IpcRequest::Pause => {
+            let guard = shared.read().expect("shared state lock");
+            guard.signals.write().expect("signals lock").manual = true;
+            let _ = proxy.send_event(DaemonEvent::RefreshPauseState);
+            IpcResponse::Ok {
+                message: "Paused".to_string(),
+            }
+        }
+        IpcRequest::Resume => {
+            let guard = shared.read().expect("shared state lock");
+            guard.signals.write().expect("signals lock").manual = false;
+            let _ = proxy.send_event(DaemonEvent::RefreshPauseState);
+            IpcResponse::Ok {
+                message: "Resumed".to_string(),
+            }
+        }
+        IpcRequest::TogglePause => {
+            let guard = shared.read().expect("shared state lock");
+            let mut sig = guard.signals.write().expect("signals lock");
+            sig.manual = !sig.manual;
+            let paused = sig.manual;
+            drop(sig);
+            let _ = proxy.send_event(DaemonEvent::RefreshPauseState);
+            IpcResponse::Ok {
+                message: if paused { "Paused" } else { "Resumed" }.to_string(),
+            }
+        }
+        IpcRequest::SetVolume { volume, muted } => {
+            {
+                let mut guard = shared.write().expect("shared state lock");
+                guard.config.audio.volume = volume.clamp(0.0, 1.0);
+                if let Some(m) = muted {
+                    guard.config.audio.muted = m;
+                }
+                let _ = guard.config.save_default();
+            }
+            let _ = proxy.send_event(DaemonEvent::ApplyAudio);
+            IpcResponse::Ok {
+                message: "Audio updated".to_string(),
+            }
+        }
+        IpcRequest::SetFps { fps } => {
+            let clamped = fps.clamp(5, 144);
+            {
+                let mut guard = shared.write().expect("shared state lock");
+                guard.config.performance.fps_cap = clamped;
+                let _ = guard.config.save_default();
+            }
+            IpcResponse::Ok {
+                message: format!("FPS cap set to {clamped}"),
+            }
+        }
+        IpcRequest::SetScale { scale } => {
+            {
+                let mut guard = shared.write().expect("shared state lock");
+                guard.config.performance.scale_mode = scale;
+                let _ = guard.config.save_default();
+            }
+            let _ = proxy.send_event(DaemonEvent::ApplyScale(scale));
+            IpcResponse::Ok {
+                message: format!("Scale mode set to {}", scale.label()),
+            }
+        }
+        IpcRequest::PlaylistNext => {
+            let next = shared.write().expect("shared state lock").playlist.next();
+            match next {
+                Some(source) => handle_ipc_request(
+                    IpcRequest::SetWallpaper {
+                        source,
+                        monitor: None,
+                    },
+                    shared,
+                    proxy,
+                ),
+                None => IpcResponse::Error {
+                    message: "Playlist is empty".to_string(),
+                },
+            }
+        }
+        IpcRequest::PlaylistPrev => {
+            let prev = shared.write().expect("shared state lock").playlist.prev();
+            match prev {
+                Some(source) => handle_ipc_request(
+                    IpcRequest::SetWallpaper {
+                        source,
+                        monitor: None,
+                    },
+                    shared,
+                    proxy,
+                ),
+                None => IpcResponse::Error {
+                    message: "Playlist is empty".to_string(),
+                },
+            }
+        }
+        IpcRequest::PlaylistSetEnabled { enabled } => {
+            let mut guard = shared.write().expect("shared state lock");
+            guard.config.playlist.enabled = enabled;
+            let cfg_pl = guard.config.playlist.clone();
+            guard.playlist.update_config(&cfg_pl);
+            let _ = guard.config.save_default();
+            IpcResponse::Ok {
+                message: if enabled {
+                    "Playlist enabled"
+                } else {
+                    "Playlist disabled"
+                }
+                .to_string(),
+            }
+        }
+        IpcRequest::PlaylistAdd { source } => {
+            let mut guard = shared.write().expect("shared state lock");
+            let label = source.label();
+            guard.config.playlist.items.push(source);
+            let cfg_pl = guard.config.playlist.clone();
+            guard.playlist.update_config(&cfg_pl);
+            let _ = guard.config.save_default();
+            IpcResponse::Ok {
+                message: format!("Added {label} to playlist"),
+            }
+        }
+        IpcRequest::PlaylistClear => {
+            let mut guard = shared.write().expect("shared state lock");
+            guard.config.playlist.items.clear();
+            let cfg_pl = guard.config.playlist.clone();
+            guard.playlist.update_config(&cfg_pl);
+            let _ = guard.config.save_default();
+            IpcResponse::Ok {
+                message: "Playlist cleared".to_string(),
+            }
+        }
+        IpcRequest::UpdateConfig { mut config } => {
+            config.sanitize();
+            {
+                let mut guard = shared.write().expect("shared state lock");
+                let cfg_pl = config.playlist.clone();
+                guard.playlist.update_config(&cfg_pl);
+                guard.config = config;
+                let _ = guard.config.save_default();
+            }
+            let _ = proxy.send_event(DaemonEvent::ReloadConfig);
+            IpcResponse::Ok {
+                message: "Configuration updated".to_string(),
+            }
+        }
+        IpcRequest::Shutdown => {
+            let _ = proxy.send_event(DaemonEvent::Shutdown);
+            IpcResponse::Ok {
+                message: "Shutting down lumerustd".to_string(),
+            }
+        }
+    }
+}
