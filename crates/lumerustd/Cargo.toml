@@ -5,12 +5,14 @@ edition.workspace = true
 license.workspace = true
 authors.workspace = true
 repository.workspace = true
-description = "LumeRust background live wallpaper daemon and unified wgpu renderer"
+description = "LumeRust background live wallpaper daemon, persistent tray, and unified wgpu renderer"
 
 [dependencies]
 anyhow.workspace = true
 bytemuck.workspace = true
+dirs.workspace = true
 image.workspace = true
+ksni.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 tokio.workspace = true

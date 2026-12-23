@@ -13,6 +13,8 @@ pub struct PauseSignals {
     pub on_battery: bool,
     pub power_saver: bool,
     pub screen_locked: bool,
+    pub high_temp: bool,
+    pub cpu_temp_c: Option<f32>,
     pub other_audio_playing: bool,
 }
 
@@ -29,6 +31,9 @@ impl PauseSignals {
         }
         if cfg.pause_on_maximized && self.maximized {
             return Some("maximized window");
+        }
+        if cfg.pause_on_high_temp && self.high_temp {
+            return Some("high CPU temp");
         }
         if cfg.pause_on_power_saver && self.power_saver {
             return Some("power-saver mode");
@@ -70,9 +75,9 @@ impl GnomeBridgeDbus {
 
 pub async fn run_smart_pause_watcher(
     signals: Arc<RwLock<PauseSignals>>,
+    max_temp_provider: Arc<dyn Fn() -> f32 + Send + Sync>,
     on_change: Arc<dyn Fn() + Send + Sync>,
 ) {
-    // Register session D-Bus service for GNOME Shell extension bridge
     if let Ok(session_conn) = Connection::session().await {
         let iface = GnomeBridgeDbus {
             signals: Arc::clone(&signals),
@@ -90,16 +95,16 @@ pub async fn run_smart_pause_watcher(
         {
             info!("Registered D-Bus bridge: io.github.putrarawr.LumeRust");
         }
-        // Keep connection alive for the lifetime of this task
         let _keep_alive = session_conn;
-        poll_system_signals(signals, on_change).await;
+        poll_system_signals(signals, max_temp_provider, on_change).await;
     } else {
-        poll_system_signals(signals, on_change).await;
+        poll_system_signals(signals, max_temp_provider, on_change).await;
     }
 }
 
 async fn poll_system_signals(
     signals: Arc<RwLock<PauseSignals>>,
+    max_temp_provider: Arc<dyn Fn() -> f32 + Send + Sync>,
     on_change: Arc<dyn Fn() + Send + Sync>,
 ) {
     let sys_conn = Connection::system().await.ok();
@@ -152,18 +157,30 @@ async fn poll_system_signals(
             screen_locked = active;
         }
 
+        let cpu_temp = read_cpu_temp_c();
+        let max_temp = (max_temp_provider)();
         let other_audio = detect_other_audio_streams();
 
         let mut changed = false;
         if let Ok(mut guard) = signals.write() {
+            // 5°C hysteresis so thermal auto-pause doesn't rapidly toggle on/off
+            let next_high_temp = match cpu_temp {
+                Some(t) if guard.high_temp => t >= (max_temp - 5.0),
+                Some(t) => t >= max_temp,
+                None => false,
+            };
+
+            guard.cpu_temp_c = cpu_temp;
             if guard.on_battery != on_battery
                 || guard.power_saver != power_saver
                 || guard.screen_locked != screen_locked
+                || guard.high_temp != next_high_temp
                 || guard.other_audio_playing != other_audio
             {
                 guard.on_battery = on_battery;
                 guard.power_saver = power_saver;
                 guard.screen_locked = screen_locked;
+                guard.high_temp = next_high_temp;
                 guard.other_audio_playing = other_audio;
                 changed = true;
             }
@@ -171,11 +188,46 @@ async fn poll_system_signals(
 
         if changed {
             debug!(
-                "Smart-pause signals updated: battery={on_battery}, power_saver={power_saver}, locked={screen_locked}, other_audio={other_audio}"
+                "Smart-pause signals updated: battery={on_battery}, power_saver={power_saver}, locked={screen_locked}, temp={cpu_temp:?}, other_audio={other_audio}"
             );
             (on_change)();
         }
     }
+}
+
+/// Reads CPU package temperature in Celsius from Linux thermal / hwmon sysfs.
+pub fn read_cpu_temp_c() -> Option<f32> {
+    let mut best: Option<f32> = None;
+
+    if let Ok(entries) = std::fs::read_dir("/sys/class/thermal") {
+        for entry in entries.flatten() {
+            let dir = entry.path();
+            let zone_type = std::fs::read_to_string(dir.join("type"))
+                .unwrap_or_default()
+                .to_ascii_lowercase();
+            let is_cpu = zone_type.contains("x86_pkg_temp")
+                || zone_type.contains("cpu")
+                || zone_type.contains("core")
+                || zone_type.contains("tctl")
+                || zone_type.contains("acpitz");
+            if !is_cpu {
+                continue;
+            }
+            if let Ok(raw) = std::fs::read_to_string(dir.join("temp"))
+                && let Ok(milli) = raw.trim().parse::<f32>()
+            {
+                let c = if milli > 200.0 { milli / 1000.0 } else { milli };
+                if (10.0..=125.0).contains(&c) {
+                    if zone_type.contains("x86_pkg_temp") || zone_type.contains("tctl") {
+                        return Some((c * 10.0).round() / 10.0);
+                    }
+                    best = Some(best.map_or(c, |prev| prev.max(c)));
+                }
+            }
+        }
+    }
+
+    best.map(|c| (c * 10.0).round() / 10.0)
 }
 
 fn detect_other_audio_streams() -> bool {
@@ -189,7 +241,6 @@ fn detect_other_audio_streams() -> bool {
         return false;
     }
     let text = String::from_utf8_lossy(&output.stdout);
-    // Split by "Sink Input #" blocks and ignore our own GStreamer/LumeRust audio streams
     for block in text.split("Sink Input #").skip(1) {
         let lower = block.to_ascii_lowercase();
         if lower.contains("corked: yes") {

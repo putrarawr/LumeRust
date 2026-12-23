@@ -6,7 +6,9 @@ use self::video::VideoPlayer;
 use anyhow::{Context, Result};
 use bytemuck::{Pod, Zeroable};
 use lumerust_core::shaders::{TEXTURE_BLIT_WGSL, builtin_wgsl_source};
-use lumerust_core::{AudioConfig, BuiltinShader, PerformanceConfig, ScaleMode, WallpaperSource};
+use lumerust_core::{
+    AudioConfig, BuiltinShader, PerformanceConfig, ScaleMode, VisualGradingConfig, WallpaperSource,
+};
 use std::sync::Arc;
 use std::time::Instant;
 use tracing::{info, warn};
@@ -19,6 +21,12 @@ struct ShaderUniforms {
     resolution: [f32; 2],
     time: f32,
     fade: f32,
+    brightness: f32,
+    contrast: f32,
+    saturation: f32,
+    vignette: f32,
+    dim: f32,
+    _pad: [f32; 3],
 }
 
 #[repr(C)]
@@ -28,7 +36,12 @@ struct BlitUniforms {
     texture_size: [f32; 2],
     scale_mode: u32,
     fade: f32,
-    _pad: [f32; 2],
+    brightness: f32,
+    contrast: f32,
+    saturation: f32,
+    vignette: f32,
+    dim: f32,
+    _pad: f32,
 }
 
 enum ActiveMedia {
@@ -37,6 +50,8 @@ enum ActiveMedia {
     },
     Image {
         player: ImagePlayer,
+        is_static: bool,
+        presented_once: bool,
     },
     Video {
         player: VideoPlayer,
@@ -59,10 +74,14 @@ pub struct LumeRenderer {
     blit_bind_group: wgpu::BindGroup,
     texture_size: (u32, u32),
     active: ActiveMedia,
-    start_time: Instant,
+    shader_time: f32,
+    last_tick: Instant,
     transition_start: Instant,
     fade_duration_ms: u32,
     scale_mode: ScaleMode,
+    render_scale: f32,
+    playback_speed: f32,
+    grading: VisualGradingConfig,
 }
 
 impl LumeRenderer {
@@ -70,6 +89,7 @@ impl LumeRenderer {
         window: Arc<Window>,
         initial_source: &WallpaperSource,
         perf: &PerformanceConfig,
+        grading: &VisualGradingConfig,
         audio: &AudioConfig,
     ) -> Result<Self> {
         let size = window.inner_size();
@@ -129,6 +149,12 @@ impl LumeRenderer {
             resolution: [width as f32, height as f32],
             time: 0.0,
             fade: 1.0,
+            brightness: grading.brightness,
+            contrast: grading.contrast,
+            saturation: grading.saturation,
+            vignette: grading.vignette,
+            dim: grading.dim,
+            _pad: [0.0; 3],
         };
         let shader_uniform_buf = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
             label: Some("shader-uniforms"),
@@ -163,7 +189,12 @@ impl LumeRenderer {
             texture_size: [1.0, 1.0],
             scale_mode: perf.scale_mode.as_u32(),
             fade: 1.0,
-            _pad: [0.0; 2],
+            brightness: grading.brightness,
+            contrast: grading.contrast,
+            saturation: grading.saturation,
+            vignette: grading.vignette,
+            dim: grading.dim,
+            _pad: 0.0,
         };
         let blit_uniform_buf = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
             label: Some("blit-uniforms"),
@@ -279,10 +310,14 @@ impl LumeRenderer {
             active: ActiveMedia::Shader {
                 pipeline: fallback_pipeline,
             },
-            start_time: Instant::now(),
+            shader_time: 0.0,
+            last_tick: Instant::now(),
             transition_start: Instant::now(),
             fade_duration_ms: perf.fade_duration_ms,
             scale_mode: perf.scale_mode,
+            render_scale: perf.render_scale,
+            playback_speed: perf.playback_speed,
+            grading: *grading,
         };
 
         if let Err(err) = renderer.set_source(initial_source, perf, audio) {
@@ -292,6 +327,26 @@ impl LumeRenderer {
         Ok(renderer)
     }
 
+    /// True when displaying a static image whose fade-in has completed — enables Zero-FPS idle sleep!
+    pub fn is_static_idle(&self) -> bool {
+        if let ActiveMedia::Image {
+            is_static: true,
+            presented_once: true,
+            ..
+        } = self.active
+        {
+            let elapsed_ms = self.transition_start.elapsed().as_secs_f32() * 1000.0;
+            return elapsed_ms >= self.fade_duration_ms as f32;
+        }
+        false
+    }
+
+    pub fn mark_needs_redraw(&mut self) {
+        if let ActiveMedia::Image { presented_once, .. } = &mut self.active {
+            *presented_once = false;
+        }
+    }
+
     pub fn resize(&mut self, width: u32, height: u32) {
         if width == 0 || height == 0 {
             return;
@@ -299,10 +354,33 @@ impl LumeRenderer {
         self.config.width = width;
         self.config.height = height;
         self.surface.configure(&self.device, &self.config);
+        self.mark_needs_redraw();
     }
 
     pub fn set_scale_mode(&mut self, scale_mode: ScaleMode) {
         self.scale_mode = scale_mode;
+        self.mark_needs_redraw();
+    }
+
+    pub fn set_grading(&mut self, grading: VisualGradingConfig) {
+        self.grading = grading;
+        self.mark_needs_redraw();
+    }
+
+    pub fn set_playback_params(&mut self, perf: &PerformanceConfig) {
+        self.scale_mode = perf.scale_mode;
+        self.fade_duration_ms = perf.fade_duration_ms;
+        self.render_scale = perf.render_scale.clamp(0.5, 1.0);
+        self.playback_speed = perf.playback_speed.clamp(0.25, 2.0);
+        let scaled_w = ((self.config.width as f32) * self.render_scale).round() as u32;
+        let scaled_h = ((self.config.height as f32) * self.render_scale).round() as u32;
+        if let ActiveMedia::Video { player } = &mut self.active
+            && let Err(err) =
+                player.reconfigure_playback(scaled_w, scaled_h, perf.fps_cap, self.playback_speed)
+        {
+            warn!("Failed to reconfigure video playback params: {err:#}");
+        }
+        self.mark_needs_redraw();
     }
 
     pub fn set_paused(&self, paused: bool) {
@@ -327,7 +405,10 @@ impl LumeRenderer {
     ) -> Result<()> {
         self.fade_duration_ms = perf.fade_duration_ms;
         self.scale_mode = perf.scale_mode;
+        self.render_scale = perf.render_scale.clamp(0.5, 1.0);
+        self.playback_speed = perf.playback_speed.clamp(0.25, 2.0);
         self.transition_start = Instant::now();
+        self.last_tick = Instant::now();
 
         match source {
             WallpaperSource::BuiltinShader { shader } => {
@@ -353,18 +434,29 @@ impl LumeRenderer {
             }
             WallpaperSource::Image { path } => {
                 let player = ImagePlayer::load_static(path)?;
-                self.active = ActiveMedia::Image { player };
+                self.active = ActiveMedia::Image {
+                    player,
+                    is_static: true,
+                    presented_once: false,
+                };
             }
             WallpaperSource::Gif { path } => {
                 let player = ImagePlayer::load_gif(path)?;
-                self.active = ActiveMedia::Image { player };
+                self.active = ActiveMedia::Image {
+                    player,
+                    is_static: false,
+                    presented_once: false,
+                };
             }
             WallpaperSource::Video { path } => {
+                let scaled_w = ((self.config.width as f32) * self.render_scale).round() as u32;
+                let scaled_h = ((self.config.height as f32) * self.render_scale).round() as u32;
                 let player = VideoPlayer::start(
                     path,
-                    self.config.width,
-                    self.config.height,
+                    scaled_w,
+                    scaled_h,
                     perf.fps_cap,
+                    self.playback_speed,
                     perf.hardware_decode,
                     audio.muted,
                     audio.volume,
@@ -376,8 +468,13 @@ impl LumeRenderer {
     }
 
     pub fn render(&mut self) -> Result<()> {
+        let now = Instant::now();
+        let dt = now.duration_since(self.last_tick).as_secs_f32().min(0.25);
+        self.last_tick = now;
+        self.shader_time += dt * self.playback_speed;
+
         let pending_frame = match &mut self.active {
-            ActiveMedia::Image { player } => player
+            ActiveMedia::Image { player, .. } => player
                 .next_frame_if_ready()
                 .map(|f| (f.width, f.height, f.rgba.clone())),
             ActiveMedia::Video { player } => player
@@ -415,12 +512,18 @@ impl LumeRenderer {
                 label: Some("lumerust-render-encoder"),
             });
 
-        match &self.active {
+        match &mut self.active {
             ActiveMedia::Shader { pipeline } => {
                 let u = ShaderUniforms {
                     resolution: [self.config.width as f32, self.config.height as f32],
-                    time: self.start_time.elapsed().as_secs_f32(),
+                    time: self.shader_time,
                     fade,
+                    brightness: self.grading.brightness,
+                    contrast: self.grading.contrast,
+                    saturation: self.grading.saturation,
+                    vignette: self.grading.vignette,
+                    dim: self.grading.dim,
+                    _pad: [0.0; 3],
                 };
                 self.queue
                     .write_buffer(&self.shader_uniform_buf, 0, bytemuck::bytes_of(&u));
@@ -443,13 +546,55 @@ impl LumeRenderer {
                 pass.set_bind_group(0, &self.shader_bind_group, &[]);
                 pass.draw(0..3, 0..1);
             }
-            ActiveMedia::Image { .. } | ActiveMedia::Video { .. } => {
+            ActiveMedia::Image { presented_once, .. } => {
                 let bu = BlitUniforms {
                     surface_size: [self.config.width as f32, self.config.height as f32],
                     texture_size: [self.texture_size.0 as f32, self.texture_size.1 as f32],
                     scale_mode: self.scale_mode.as_u32(),
                     fade,
-                    _pad: [0.0; 2],
+                    brightness: self.grading.brightness,
+                    contrast: self.grading.contrast,
+                    saturation: self.grading.saturation,
+                    vignette: self.grading.vignette,
+                    dim: self.grading.dim,
+                    _pad: 0.0,
+                };
+                self.queue
+                    .write_buffer(&self.blit_uniform_buf, 0, bytemuck::bytes_of(&bu));
+
+                let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+                    label: Some("blit-pass"),
+                    color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+                        view: &view,
+                        resolve_target: None,
+                        ops: wgpu::Operations {
+                            load: wgpu::LoadOp::Clear(wgpu::Color::BLACK),
+                            store: wgpu::StoreOp::Store,
+                        },
+                    })],
+                    depth_stencil_attachment: None,
+                    timestamp_writes: None,
+                    occlusion_query_set: None,
+                });
+                pass.set_pipeline(&self.blit_pipeline);
+                pass.set_bind_group(0, &self.blit_bind_group, &[]);
+                pass.draw(0..3, 0..1);
+                if fade >= 0.999 {
+                    *presented_once = true;
+                }
+            }
+            ActiveMedia::Video { .. } => {
+                let bu = BlitUniforms {
+                    surface_size: [self.config.width as f32, self.config.height as f32],
+                    texture_size: [self.texture_size.0 as f32, self.texture_size.1 as f32],
+                    scale_mode: self.scale_mode.as_u32(),
+                    fade,
+                    brightness: self.grading.brightness,
+                    contrast: self.grading.contrast,
+                    saturation: self.grading.saturation,
+                    vignette: self.grading.vignette,
+                    dim: self.grading.dim,
+                    _pad: 0.0,
                 };
                 self.queue
                     .write_buffer(&self.blit_uniform_buf, 0, bytemuck::bytes_of(&bu));

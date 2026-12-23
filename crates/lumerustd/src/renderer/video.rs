@@ -14,13 +14,14 @@ pub struct VideoFrame {
 }
 
 /// Hardware-accelerated looping video decoder using GStreamer (VA-API/NVDEC auto)
-/// with seamless FFmpeg fallback. Streams RGBA frames into a lock-light latest-frame
-/// slot so the wgpu render loop never stalls.
+/// with seamless FFmpeg fallback, adaptive render scaling, playback speed, and
+/// true idle pause (releases frame buffer & terminates decoder while paused).
 pub struct VideoPlayer {
     path: PathBuf,
     width: u32,
     height: u32,
     fps: u32,
+    playback_speed: f32,
     hardware_decode: bool,
     muted: bool,
     volume: f32,
@@ -31,11 +32,13 @@ pub struct VideoPlayer {
 }
 
 impl VideoPlayer {
+    #[allow(clippy::too_many_arguments)]
     pub fn start(
         path: &Path,
         target_width: u32,
         target_height: u32,
         fps: u32,
+        playback_speed: f32,
         hardware_decode: bool,
         muted: bool,
         volume: f32,
@@ -51,6 +54,7 @@ impl VideoPlayer {
             width,
             height,
             fps: fps.clamp(5, 60),
+            playback_speed: playback_speed.clamp(0.25, 2.0),
             hardware_decode,
             muted,
             volume: volume.clamp(0.0, 1.0),
@@ -65,6 +69,12 @@ impl VideoPlayer {
 
     pub fn set_paused(&self, paused: bool) {
         self.paused.store(paused, Ordering::Relaxed);
+        if paused
+            && let Ok(mut slot) = self.latest_frame.lock()
+        {
+            // True idle pause: immediately free buffered 8MB frame from RAM
+            *slot = None;
+        }
     }
 
     pub fn reconfigure_audio(&mut self, muted: bool, volume: f32) -> Result<()> {
@@ -74,6 +84,21 @@ impl VideoPlayer {
         }
         self.muted = muted;
         self.volume = vol;
+        self.restart()
+    }
+
+    pub fn reconfigure_playback(&mut self, width: u32, height: u32, fps: u32, speed: f32) -> Result<()> {
+        let w = width.clamp(320, 3840) & !1;
+        let h = height.clamp(180, 2160) & !1;
+        let f = fps.clamp(5, 60);
+        let s = speed.clamp(0.25, 2.0);
+        if self.width == w && self.height == h && self.fps == f && (self.playback_speed - s).abs() < 0.01 {
+            return Ok(());
+        }
+        self.width = w;
+        self.height = h;
+        self.fps = f;
+        self.playback_speed = s;
         self.restart()
     }
 
@@ -92,6 +117,7 @@ impl VideoPlayer {
         let width = self.width;
         let height = self.height;
         let fps = self.fps;
+        let speed = self.playback_speed;
         let hardware_decode = self.hardware_decode;
         let muted = self.muted;
         let volume = self.volume;
@@ -105,22 +131,33 @@ impl VideoPlayer {
             anyhow::bail!("Neither `gst-launch-1.0` nor `ffmpeg` is installed for video decoding.");
         }
 
+        // Use FFmpeg when custom playback speed != 1.0x (clean setpts support); otherwise prefer GStreamer VA-API
+        let prefer_ffmpeg = (speed - 1.0).abs() >= 0.02 && use_ffmpeg;
+
         let handle = thread::Builder::new()
             .name("lumerust-video".into())
             .spawn(move || {
                 let frame_bytes = (width as usize) * (height as usize) * 4;
-                let mut buf = vec![0u8; frame_bytes];
+                let mut buf = Vec::new();
 
                 while running.load(Ordering::Relaxed) {
                     if paused.load(Ordering::Relaxed) {
-                        thread::sleep(std::time::Duration::from_millis(80));
+                        // Drop scratch buffer during true idle pause to keep RAM minimal
+                        if !buf.is_empty() {
+                            buf = Vec::new();
+                        }
+                        thread::sleep(std::time::Duration::from_millis(120));
                         continue;
                     }
 
-                    let child_res = if use_gst {
+                    if buf.len() != frame_bytes {
+                        buf.resize(frame_bytes, 0);
+                    }
+
+                    let child_res = if !prefer_ffmpeg && use_gst {
                         spawn_gstreamer(&path, width, height, fps, muted, volume)
                     } else {
-                        spawn_ffmpeg(&path, width, height, fps, hardware_decode)
+                        spawn_ffmpeg(&path, width, height, fps, speed, hardware_decode)
                     };
 
                     let mut child = match child_res {
@@ -149,7 +186,6 @@ impl VideoPlayer {
                         if let Ok(mut slot) = latest_frame.lock() {
                             match slot.as_mut() {
                                 Some(existing) if existing.rgba.len() == buf.len() => {
-                                    // Zero-allocation swap with previously buffered frame
                                     std::mem::swap(&mut existing.rgba, &mut buf);
                                 }
                                 _ => {
@@ -213,8 +249,6 @@ fn spawn_gstreamer(
         muted
     );
 
-    // Use `filesrc location=<path> ! decodebin` instead of `uridecodebin uri=file://...`
-    // so filenames containing spaces, `#`, `?`, or Unicode characters play reliably.
     let mut args = vec![
         "-q".to_string(),
         "filesrc".to_string(),
@@ -266,6 +300,7 @@ fn spawn_ffmpeg(
     width: u32,
     height: u32,
     fps: u32,
+    speed: f32,
     hardware_decode: bool,
 ) -> Result<Child> {
     let mut cmd = Command::new("ffmpeg");
@@ -273,12 +308,16 @@ fn spawn_ffmpeg(
     if hardware_decode {
         cmd.args(["-hwaccel", "auto"]);
     }
+    let pts_factor = 1.0 / speed.clamp(0.25, 2.0);
+    let vf = format!(
+        "setpts={pts_factor:.3}*PTS,fps={fps},scale={width}:{height}:flags=fast_bilinear"
+    );
     cmd.arg("-i")
         .arg(path)
         .args([
             "-an",
             "-vf",
-            &format!("fps={fps},scale={width}:{height}:flags=fast_bilinear"),
+            &vf,
             "-pix_fmt",
             "rgba",
             "-f",

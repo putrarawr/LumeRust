@@ -1,4 +1,4 @@
-use crate::config::Config;
+use crate::config::{Config, PowerPreset, VisualGradingConfig};
 use crate::wallpaper::{BuiltinShader, ScaleMode, WallpaperSource};
 use anyhow::{Context, Result};
 use serde::{Deserialize, Serialize};
@@ -41,6 +41,15 @@ pub enum IpcRequest {
     SetScale {
         scale: ScaleMode,
     },
+    ApplyPreset {
+        preset: PowerPreset,
+    },
+    SetGrading {
+        grading: VisualGradingConfig,
+    },
+    SetPlaybackSpeed {
+        speed: f32,
+    },
     PlaylistNext,
     PlaylistPrev,
     PlaylistSetEnabled {
@@ -71,6 +80,14 @@ pub struct DaemonStatus {
     pub playlist_len: usize,
     #[serde(default)]
     pub memory_mb: f32,
+    #[serde(default)]
+    pub cpu_percent: f32,
+    #[serde(default)]
+    pub cpu_temp_c: Option<f32>,
+    #[serde(default)]
+    pub render_scale: f32,
+    #[serde(default)]
+    pub playback_speed: f32,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

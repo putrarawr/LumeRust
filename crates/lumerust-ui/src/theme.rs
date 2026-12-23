@@ -16,7 +16,6 @@ pub const BG_CARD_HOVER: Color = Color::from_rgb(0.114, 0.114, 0.133); // #1D1D2
 pub const BG_PILL: Color = Color::from_rgb(0.137, 0.137, 0.161); // #232329 soft tonal button
 pub const BG_PILL_HOVER: Color = Color::from_rgb(0.173, 0.173, 0.204); // #2C2C34 pill hover
 pub const BG_INPUT: Color = Color::from_rgb(0.090, 0.090, 0.106); // #17171B borderless input
-pub const BG_BAR_BASE: Color = Color::from_rgb(0.145, 0.145, 0.173); // #25252C chart base
 
 pub const TEXT_PRIMARY: Color = Color::from_rgb(0.957, 0.957, 0.969); // #F4F4F7
 pub const TEXT_SECONDARY: Color = Color::from_rgb(0.588, 0.588, 0.635); // #9696A2
@@ -114,22 +113,6 @@ pub fn subtle_pill_badge(_theme: &Theme) -> container::Style {
     container::Style {
         background: Some(Background::Color(BG_PILL)),
         border: no_border(RADIUS_PILL),
-        ..Default::default()
-    }
-}
-
-pub fn bar_fill_style(shade: f32) -> impl Fn(&Theme) -> container::Style {
-    move |_theme| container::Style {
-        background: Some(Background::Color(Color::from_rgb(shade, shade, shade + 0.014))),
-        border: no_border(5.0),
-        ..Default::default()
-    }
-}
-
-pub fn bar_track_style(_theme: &Theme) -> container::Style {
-    container::Style {
-        background: Some(Background::Color(BG_BAR_BASE)),
-        border: no_border(5.0),
         ..Default::default()
     }
 }

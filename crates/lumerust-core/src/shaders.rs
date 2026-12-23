@@ -27,12 +27,20 @@ pub fn builtin_shaders() -> &'static [BuiltinShaderInfo] {
     ]
 }
 
-/// Shared WGSL vertex shader + uniform layout used by all procedural shaders.
+/// Shared WGSL vertex shader + uniform layout + real-time GPU visual grading helper.
 pub const PROCEDURAL_VERTEX_WGSL: &str = r#"
 struct Uniforms {
     resolution: vec2<f32>,
     time: f32,
     fade: f32,
+    brightness: f32,
+    contrast: f32,
+    saturation: f32,
+    vignette: f32,
+    dim: f32,
+    _pad0: f32,
+    _pad1: f32,
+    _pad2: f32,
 };
 
 @group(0) @binding(0)
@@ -42,6 +50,17 @@ struct VsOut {
     @builtin(position) pos: vec4<f32>,
     @location(0) uv: vec2<f32>,
 };
+
+fn apply_grading(color_in: vec3<f32>, uv: vec2<f32>, fade: f32, brightness: f32, contrast: f32, saturation: f32, vignette: f32, dim: f32) -> vec3<f32> {
+    var col = color_in * brightness;
+    col = (col - vec3<f32>(0.5)) * contrast + vec3<f32>(0.5);
+    let luma = dot(col, vec3<f32>(0.2126, 0.7152, 0.0722));
+    col = mix(vec3<f32>(luma), col, saturation);
+    let d = distance(uv, vec2<f32>(0.5, 0.5));
+    col = col * (1.0 - smoothstep(0.35, 0.92, d) * vignette * 0.75);
+    col = col * (1.0 - dim);
+    return clamp(col * fade, vec3<f32>(0.0), vec3<f32>(1.0));
+}
 
 @vertex
 fn vs_main(@builtin(vertex_index) idx: u32) -> VsOut {
@@ -73,12 +92,10 @@ fn fs_main(in: VsOut) -> @location(0) vec4<f32> {
     let uv = in.uv;
     let t = u.time * 0.35;
 
-    // Deep twilight sky gradient
     let sky_top = vec3<f32>(0.02, 0.04, 0.09);
     let sky_bot = vec3<f32>(0.05, 0.08, 0.14);
     var col = mix(sky_top, sky_bot, uv.y);
 
-    // Three layered aurora curtains
     let w1 = sin(uv.x * 4.2 + t * 1.1) * 0.12 + sin(uv.x * 9.0 - t * 0.7) * 0.04;
     let b1 = exp(-abs(uv.y - (0.38 + w1)) * 9.5);
     let c1 = vec3<f32>(0.08, 0.85, 0.62) * b1 * 0.65;
@@ -91,15 +108,13 @@ fn fs_main(in: VsOut) -> @location(0) vec4<f32> {
     let b3 = exp(-abs(uv.y - (0.30 + w3)) * 12.0);
     let c3 = vec3<f32>(0.58, 0.28, 0.90) * b3 * 0.42;
 
-    // Subtle vertical shimmer
     let shimmer = 0.85 + 0.15 * sin(uv.x * 32.0 + t * 2.5);
     col = col + (c1 + c2 + c3) * shimmer;
 
-    // Subtle vignette
     let d = distance(uv, vec2<f32>(0.5, 0.5));
     col = col * (1.0 - smoothstep(0.45, 0.95, d) * 0.35);
 
-    return vec4<f32>(col * u.fade, 1.0);
+    return vec4<f32>(apply_grading(col, uv, u.fade, u.brightness, u.contrast, u.saturation, u.vignette, u.dim), 1.0);
 }
 "#;
 
@@ -151,7 +166,6 @@ fn fs_main(in: VsOut) -> @location(0) vec4<f32> {
     col = mix(col, teal, smoothstep(0.45, 0.85, n2) * 0.65);
     col = col + rose * pow(max(n1 * n2, 0.0), 2.4) * 0.8;
 
-    // Twinkling stars
     let star_cell = floor((in.uv + vec2<f32>(t * 0.02, 0.0)) * 90.0);
     let star_rnd = hash21(star_cell);
     if (star_rnd > 0.992) {
@@ -159,7 +173,7 @@ fn fs_main(in: VsOut) -> @location(0) vec4<f32> {
         col = col + vec3<f32>(0.9, 0.95, 1.0) * twinkle * 0.75;
     }
 
-    return vec4<f32>(col * u.fade, 1.0);
+    return vec4<f32>(apply_grading(col, in.uv, u.fade, u.brightness, u.contrast, u.saturation, u.vignette, u.dim), 1.0);
 }
 "#;
 
@@ -170,12 +184,10 @@ fn fs_main(in: VsOut) -> @location(0) vec4<f32> {
     let t = u.time;
     let horizon = 0.44;
 
-    // Sky gradient
     let sky_top = vec3<f32>(0.04, 0.02, 0.10);
     let sky_hor = vec3<f32>(0.24, 0.06, 0.28);
     var col = mix(sky_top, sky_hor, clamp(uv.y / horizon, 0.0, 1.0));
 
-    // Glowing retro sun
     let aspect = u.resolution.x / max(u.resolution.y, 1.0);
     let sun_p = vec2<f32>((uv.x - 0.5) * aspect, uv.y - (horizon - 0.11));
     let sun_d = length(sun_p);
@@ -187,7 +199,6 @@ fn fs_main(in: VsOut) -> @location(0) vec4<f32> {
         col = col + vec3<f32>(0.95, 0.25, 0.6) * exp(-sun_d * 6.5) * 0.35;
     }
 
-    // Perspective ground grid
     if (uv.y >= horizon) {
         let depth = max(uv.y - horizon, 0.002);
         let gx = (uv.x - 0.5) / depth * 1.4;
@@ -204,18 +215,23 @@ fn fs_main(in: VsOut) -> @location(0) vec4<f32> {
         col = col + vec3<f32>(0.55, 0.12, 0.65) * exp(-depth * 14.0) * 0.6;
     }
 
-    return vec4<f32>(col * u.fade, 1.0);
+    return vec4<f32>(apply_grading(col, uv, u.fade, u.brightness, u.contrast, u.saturation, u.vignette, u.dim), 1.0);
 }
 "#;
 
-/// Unified texture blit shader supporting Fill, Fit, Stretch, and Center scaling + smooth fade.
+/// Unified texture blit shader supporting Fill, Fit, Stretch, Center scaling, fade, and real-time GPU visual grading.
 pub const TEXTURE_BLIT_WGSL: &str = r#"
 struct BlitUniforms {
     surface_size: vec2<f32>,
     texture_size: vec2<f32>,
     scale_mode: u32,
     fade: f32,
-    _pad: vec2<f32>,
+    brightness: f32,
+    contrast: f32,
+    saturation: f32,
+    vignette: f32,
+    dim: f32,
+    _pad: f32,
 };
 
 @group(0) @binding(0)
@@ -278,13 +294,19 @@ fn fs_main(in: VsOut) -> @location(0) vec4<f32> {
         let ratio = surf / tex;
         uv = (uv - 0.5) * ratio + 0.5;
     }
-    // scale_mode == 2u => Stretch (raw UV)
 
+    var col = textureSample(tex_data, tex_sampler, uv).rgb;
     if (uv.x < 0.0 || uv.x > 1.0 || uv.y < 0.0 || uv.y > 1.0) {
         return vec4<f32>(0.0, 0.0, 0.0, 1.0);
     }
+    col = col * bu.brightness;
+    col = (col - vec3<f32>(0.5)) * bu.contrast + vec3<f32>(0.5);
+    let luma = dot(col, vec3<f32>(0.2126, 0.7152, 0.0722));
+    col = mix(vec3<f32>(luma), col, bu.saturation);
+    let d = distance(in.uv, vec2<f32>(0.5, 0.5));
+    col = col * (1.0 - smoothstep(0.35, 0.92, d) * bu.vignette * 0.75);
+    col = col * (1.0 - bu.dim);
 
-    let color = textureSample(tex_data, tex_sampler, uv);
-    return vec4<f32>(color.rgb * bu.fade, 1.0);
+    return vec4<f32>(clamp(col * bu.fade, vec3<f32>(0.0), vec3<f32>(1.0)), 1.0);
 }
 "#;

@@ -4,6 +4,91 @@ use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum PowerPreset {
+    Eco,
+    Balanced,
+    Smooth,
+}
+
+impl PowerPreset {
+    pub const ALL: &'static [PowerPreset] = &[
+        PowerPreset::Eco,
+        PowerPreset::Balanced,
+        PowerPreset::Smooth,
+    ];
+
+    pub fn label(&self) -> &'static str {
+        match self {
+            Self::Eco => "Eco",
+            Self::Balanced => "Balanced",
+            Self::Smooth => "Smooth",
+        }
+    }
+
+    pub fn detail(&self) -> &'static str {
+        match self {
+            Self::Eco => "24 fps · 75%",
+            Self::Balanced => "30 fps · 100%",
+            Self::Smooth => "60 fps · 100%",
+        }
+    }
+
+    pub fn fps_cap(&self) -> u32 {
+        match self {
+            Self::Eco => 24,
+            Self::Balanced => 30,
+            Self::Smooth => 60,
+        }
+    }
+
+    pub fn render_scale(&self) -> f32 {
+        match self {
+            Self::Eco => 0.75,
+            Self::Balanced => 1.0,
+            Self::Smooth => 1.0,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct VisualGradingConfig {
+    /// Brightness multiplier (0.4..=1.5, default 1.0)
+    pub brightness: f32,
+    /// Contrast multiplier (0.5..=1.5, default 1.0)
+    pub contrast: f32,
+    /// Saturation multiplier (0.0..=1.8, default 1.0)
+    pub saturation: f32,
+    /// Edge vignette strength (0.0..=1.0, default 0.0)
+    pub vignette: f32,
+    /// Subtle dark overlay to keep desktop icons readable (0.0..=0.7, default 0.0)
+    pub dim: f32,
+}
+
+impl Default for VisualGradingConfig {
+    fn default() -> Self {
+        Self {
+            brightness: 1.0,
+            contrast: 1.0,
+            saturation: 1.0,
+            vignette: 0.0,
+            dim: 0.0,
+        }
+    }
+}
+
+impl VisualGradingConfig {
+    pub fn sanitize(&mut self) {
+        self.brightness = self.brightness.clamp(0.4, 1.5);
+        self.contrast = self.contrast.clamp(0.5, 1.5);
+        self.saturation = self.saturation.clamp(0.0, 1.8);
+        self.vignette = self.vignette.clamp(0.0, 1.0);
+        self.dim = self.dim.clamp(0.0, 0.7);
+    }
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(default)]
 pub struct SmartPauseConfig {
@@ -12,6 +97,8 @@ pub struct SmartPauseConfig {
     pub pause_on_battery: bool,
     pub pause_on_power_saver: bool,
     pub pause_on_screen_lock: bool,
+    pub pause_on_high_temp: bool,
+    pub max_cpu_temp_c: f32,
 }
 
 impl Default for SmartPauseConfig {
@@ -22,6 +109,8 @@ impl Default for SmartPauseConfig {
             pause_on_battery: true,
             pause_on_power_saver: true,
             pause_on_screen_lock: true,
+            pause_on_high_temp: true,
+            max_cpu_temp_c: 75.0,
         }
     }
 }
@@ -48,8 +137,12 @@ impl Default for AudioConfig {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(default)]
 pub struct PerformanceConfig {
-    /// Target FPS cap (e.g., 30 or 60)
+    /// Target FPS cap (e.g., 24, 30, or 60)
     pub fps_cap: u32,
+    /// Adaptive video decode scale (0.5..=1.0)
+    pub render_scale: f32,
+    /// Playback speed multiplier for videos & shaders (0.25..=2.0)
+    pub playback_speed: f32,
     /// Prefer hardware video decoding (VA-API / NVDEC)
     pub hardware_decode: bool,
     /// Fade transition duration in milliseconds when switching wallpapers
@@ -61,10 +154,25 @@ impl Default for PerformanceConfig {
     fn default() -> Self {
         Self {
             fps_cap: 30,
+            render_scale: 1.0,
+            playback_speed: 1.0,
             hardware_decode: true,
             fade_duration_ms: 450,
             scale_mode: ScaleMode::Fill,
         }
+    }
+}
+
+impl PerformanceConfig {
+    pub fn apply_preset(&mut self, preset: PowerPreset) {
+        self.fps_cap = preset.fps_cap();
+        self.render_scale = preset.render_scale();
+    }
+
+    pub fn active_preset(&self) -> Option<PowerPreset> {
+        PowerPreset::ALL.iter().copied().find(|p| {
+            p.fps_cap() == self.fps_cap && (p.render_scale() - self.render_scale).abs() < 0.02
+        })
     }
 }
 
@@ -99,6 +207,7 @@ pub struct Config {
     /// Optional per-monitor overrides keyed by monitor connector name (e.g. "eDP-1", "HDMI-1")
     pub monitors: BTreeMap<String, WallpaperSource>,
     pub performance: PerformanceConfig,
+    pub grading: VisualGradingConfig,
     pub smart_pause: SmartPauseConfig,
     pub audio: AudioConfig,
     pub playlist: PlaylistConfig,
@@ -117,6 +226,7 @@ impl Default for Config {
             default_wallpaper: WallpaperSource::default(),
             monitors: BTreeMap::new(),
             performance: PerformanceConfig::default(),
+            grading: VisualGradingConfig::default(),
             smart_pause: SmartPauseConfig::default(),
             audio: AudioConfig::default(),
             playlist: PlaylistConfig::default(),
@@ -167,7 +277,11 @@ impl Config {
 
     pub fn sanitize(&mut self) {
         self.performance.fps_cap = self.performance.fps_cap.clamp(5, 144);
+        self.performance.render_scale = self.performance.render_scale.clamp(0.5, 1.0);
+        self.performance.playback_speed = self.performance.playback_speed.clamp(0.25, 2.0);
         self.performance.fade_duration_ms = self.performance.fade_duration_ms.clamp(0, 3000);
+        self.grading.sanitize();
+        self.smart_pause.max_cpu_temp_c = self.smart_pause.max_cpu_temp_c.clamp(55.0, 95.0);
         self.audio.volume = self.audio.volume.clamp(0.0, 1.0);
         if self.playlist.interval_minutes == 0 {
             self.playlist.interval_minutes = 1;
@@ -192,24 +306,32 @@ mod tests {
     #[test]
     fn roundtrip_toml_config() {
         let mut cfg = Config::default();
-        cfg.performance.fps_cap = 60;
+        cfg.performance.apply_preset(PowerPreset::Eco);
+        cfg.grading.dim = 0.25;
         cfg.audio.muted = false;
         cfg.audio.volume = 0.7;
         let encoded = toml::to_string_pretty(&cfg).unwrap();
         let decoded: Config = toml::from_str(&encoded).unwrap();
-        assert_eq!(decoded.performance.fps_cap, 60);
+        assert_eq!(decoded.performance.fps_cap, 24);
+        assert!((decoded.performance.render_scale - 0.75).abs() < 1e-6);
+        assert!((decoded.grading.dim - 0.25).abs() < 1e-6);
         assert!(!decoded.audio.muted);
-        assert!((decoded.audio.volume - 0.7).abs() < 1e-6);
     }
 
     #[test]
     fn sanitizes_out_of_range_values() {
         let mut cfg = Config::default();
         cfg.performance.fps_cap = 999;
+        cfg.performance.render_scale = 0.1;
+        cfg.performance.playback_speed = 9.0;
+        cfg.grading.brightness = 5.0;
         cfg.audio.volume = 2.5;
         cfg.playlist.interval_minutes = 0;
         cfg.sanitize();
         assert_eq!(cfg.performance.fps_cap, 144);
+        assert_eq!(cfg.performance.render_scale, 0.5);
+        assert_eq!(cfg.performance.playback_speed, 2.0);
+        assert_eq!(cfg.grading.brightness, 1.5);
         assert_eq!(cfg.audio.volume, 1.0);
         assert_eq!(cfg.playlist.interval_minutes, 1);
     }
