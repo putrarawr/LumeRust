@@ -1,0 +1,10 @@
+[Desktop Entry]
+Name=LumeRust
+Comment=Lightweight live wallpaper engine for Linux
+Exec=lumerust-ui
+Icon=lumerust
+Terminal=false
+Type=Application
+Categories=Utility;Graphics;
+StartupWMClass=lumerust-ui
+Keywords=wallpaper;live;shader;video;desktop;

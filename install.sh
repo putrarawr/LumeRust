@@ -15,6 +15,16 @@ install -m 755 target/release/lumerustd "${BIN_DIR}/lumerustd"
 install -m 755 target/release/lumerust "${BIN_DIR}/lumerust"
 install -m 755 target/release/lumerust-ui "${BIN_DIR}/lumerust-ui"
 
+echo "==> Installing desktop entry and icon..."
+ICON_DIR="${HOME}/.local/share/icons/hicolor/scalable/apps"
+APP_DIR="${HOME}/.local/share/applications"
+mkdir -p "${ICON_DIR}" "${APP_DIR}"
+install -m 644 packaging/lumerust.svg "${ICON_DIR}/lumerust.svg"
+sed "s|^Exec=.*|Exec=${BIN_DIR}/lumerust-ui|" packaging/lumerust.desktop > "${APP_DIR}/lumerust.desktop"
+chmod 644 "${APP_DIR}/lumerust.desktop"
+command -v update-desktop-database >/dev/null 2>&1 && update-desktop-database "${APP_DIR}" || true
+command -v gtk-update-icon-cache >/dev/null 2>&1 && gtk-update-icon-cache -f -t "${HOME}/.local/share/icons/hicolor" || true
+
 echo "==> Installing systemd user service..."
 mkdir -p "${SYSTEMD_DIR}"
 install -m 644 packaging/lumerustd.service "${SYSTEMD_DIR}/lumerustd.service"

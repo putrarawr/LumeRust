@@ -10,7 +10,8 @@ description = "Native pure-Rust Iced GUI and System Tray for LumeRust"
 [dependencies]
 anyhow.workspace = true
 dirs.workspace = true
-iced.workspace = true
+iced = { version = "0.13", features = ["tokio", "image"] }
+image.workspace = true
 ksni.workspace = true
 tokio.workspace = true
 tracing.workspace = true

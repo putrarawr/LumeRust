@@ -3,7 +3,7 @@ mod renderer;
 mod smart_pause;
 
 use anyhow::Result;
-use backend::{DisplayBackend, detect_backend};
+use backend::{BackendKind, DisplayBackend, detect_backend};
 use lumerust_core::{
     Config, DaemonStatus, IpcRequest, IpcResponse, PlaylistController, ScaleMode, WallpaperSource,
     socket_path,
@@ -116,9 +116,13 @@ impl ApplicationHandler<DaemonEvent> for LumeApp {
 
             let mut attrs = self.backend.configure_window(Window::default_attributes());
             if let Some(mon) = monitors.get(idx) {
-                attrs = attrs.with_fullscreen(Some(winit::window::Fullscreen::Borderless(Some(
-                    mon.clone(),
-                ))));
+                if self.backend.kind() == BackendKind::GnomeWayland {
+                    attrs = attrs.with_inner_size(mon.size());
+                } else {
+                    attrs = attrs.with_fullscreen(Some(winit::window::Fullscreen::Borderless(Some(
+                        mon.clone(),
+                    ))));
+                }
             }
 
             match event_loop.create_window(attrs) {
