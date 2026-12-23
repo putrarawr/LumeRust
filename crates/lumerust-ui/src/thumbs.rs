@@ -204,10 +204,123 @@ fn render_shader_rgba(shader: BuiltinShader, w: u32, h: u32) -> Vec<u8> {
     rgba
 }
 
+#[derive(serde::Serialize, serde::Deserialize)]
+struct SavedGnomeBg {
+    picture_uri: String,
+    picture_uri_dark: String,
+    picture_options: String,
+    screensaver_uri: String,
+}
+
+fn backup_file_path() -> Option<PathBuf> {
+    dirs::cache_dir().map(|c| c.join("lumerust").join("original-gnome-bg.json"))
+}
+
+fn gsettings_get(schema: &str, key: &str) -> Option<String> {
+    let out = Command::new("gsettings")
+        .args(["get", schema, key])
+        .output()
+        .ok()?;
+    if !out.status.success() {
+        return None;
+    }
+    let raw = String::from_utf8_lossy(&out.stdout).trim().to_string();
+    Some(raw.trim_matches('\'').to_string())
+}
+
+fn backup_gnome_wallpaper_if_needed() {
+    let Some(backup_path) = backup_file_path() else {
+        return;
+    };
+    let Some(uri) = gsettings_get("org.gnome.desktop.background", "picture-uri") else {
+        return;
+    };
+    let uri_dark =
+        gsettings_get("org.gnome.desktop.background", "picture-uri-dark").unwrap_or_else(|| uri.clone());
+
+    // Never overwrite backup with a LumeRust-generated still frame
+    if uri.contains("/lumerust/system/") || uri_dark.contains("/lumerust/system/") {
+        return;
+    }
+
+    let options =
+        gsettings_get("org.gnome.desktop.background", "picture-options").unwrap_or_else(|| "zoom".to_string());
+    let screensaver =
+        gsettings_get("org.gnome.desktop.screensaver", "picture-uri").unwrap_or_else(|| uri.clone());
+
+    let saved = SavedGnomeBg {
+        picture_uri: uri,
+        picture_uri_dark: uri_dark,
+        picture_options: options,
+        screensaver_uri: screensaver,
+    };
+    if let Some(parent) = backup_path.parent() {
+        let _ = std::fs::create_dir_all(parent);
+    }
+    if let Ok(json) = serde_json::to_string_pretty(&saved) {
+        let _ = std::fs::write(backup_path, json);
+    }
+}
+
+/// Restores the user's original GNOME wallpaper when LumeRust stops or backdrop sync is disabled.
+pub async fn restore_gnome_wallpaper() -> Result<String, String> {
+    tokio::task::spawn_blocking(restore_gnome_wallpaper_blocking)
+        .await
+        .map_err(|e| format!("Restore task failed: {e}"))?
+}
+
+fn restore_gnome_wallpaper_blocking() -> Result<String, String> {
+    let Some(backup_path) = backup_file_path() else {
+        return Ok("No backup found".to_string());
+    };
+    let Ok(raw) = std::fs::read_to_string(&backup_path) else {
+        return Ok("Original wallpaper unchanged".to_string());
+    };
+    let Ok(saved) = serde_json::from_str::<SavedGnomeBg>(&raw) else {
+        return Ok("Original wallpaper unchanged".to_string());
+    };
+
+    if !saved.picture_uri.is_empty() {
+        let _ = Command::new("gsettings")
+            .args(["set", "org.gnome.desktop.background", "picture-uri", &saved.picture_uri])
+            .status();
+    }
+    if !saved.picture_uri_dark.is_empty() {
+        let _ = Command::new("gsettings")
+            .args([
+                "set",
+                "org.gnome.desktop.background",
+                "picture-uri-dark",
+                &saved.picture_uri_dark,
+            ])
+            .status();
+    }
+    if !saved.picture_options.is_empty() {
+        let _ = Command::new("gsettings")
+            .args([
+                "set",
+                "org.gnome.desktop.background",
+                "picture-options",
+                &saved.picture_options,
+            ])
+            .status();
+    }
+    if !saved.screensaver_uri.is_empty() {
+        let _ = Command::new("gsettings")
+            .args([
+                "set",
+                "org.gnome.desktop.screensaver",
+                "picture-uri",
+                &saved.screensaver_uri,
+            ])
+            .status();
+    }
+    Ok("Restored original GNOME wallpaper".to_string())
+}
+
 /// Sets GNOME's static wallpaper (`org.gnome.desktop.background`) to a still frame of
-/// the live wallpaper. GNOME keeps drawing that static image in places the bridge can't
-/// reach (blur-my-shell's Overview backdrop, the lock screen, the strip under the top
-/// bar), which is where the old grey wallpaper kept showing through.
+/// the live wallpaper. Backs up the user's original wallpaper first so stopping LumeRust
+/// cleanly restores it.
 pub async fn sync_gnome_wallpaper(source: WallpaperSource) -> Result<String, String> {
     tokio::task::spawn_blocking(move || sync_gnome_wallpaper_blocking(&source))
         .await
@@ -222,6 +335,8 @@ fn sync_gnome_wallpaper_blocking(source: &WallpaperSource) -> Result<String, Str
     if !has_gsettings {
         return Err("gsettings not found, skipping system wallpaper sync".to_string());
     }
+
+    backup_gnome_wallpaper_if_needed();
 
     let cache_dir = dirs::cache_dir()
         .ok_or("No cache dir")?

@@ -22,8 +22,8 @@ use std::collections::{HashMap, VecDeque};
 use std::path::PathBuf;
 use thumbs::{
     GnomeBridgeStatus, check_gnome_bridge_status, custom_shader_placeholder,
-    install_gnome_bridge_extension, load_or_generate_thumbnail, shader_preview_handle,
-    source_cache_key, sync_gnome_wallpaper,
+    install_gnome_bridge_extension, load_or_generate_thumbnail, restore_gnome_wallpaper,
+    shader_preview_handle, source_cache_key, sync_gnome_wallpaper,
 };
 use updater::{
     CURRENT_VERSION, InstallKind, UpdateCheckResult, UpdateInfo, check_for_updates,
@@ -487,7 +487,23 @@ impl LumeUi {
                 )
             }
             Message::StopDaemon => {
-                Task::perform(send_req(IpcRequest::Shutdown), Message::ActionResult)
+                self.status = None;
+                self.last_synced_gnome_wp = None;
+                Task::batch([
+                    Task::perform(
+                        async {
+                            let res = send_req(IpcRequest::Shutdown).await;
+                            tokio::time::sleep(std::time::Duration::from_millis(250)).await;
+                            // Safety net in case a stale/duplicate lumerustd process is still alive
+                            let _ = std::process::Command::new("pkill")
+                                .args(["-x", "lumerustd"])
+                                .status();
+                            res.or_else(|_| Ok("Engine stopped".to_string()))
+                        },
+                        Message::ActionResult,
+                    ),
+                    Task::perform(restore_gnome_wallpaper(), Message::SystemWallpaperSynced),
+                ])
             }
             Message::SetFps(fps) => {
                 self.config.performance.fps_cap = fps;
@@ -560,6 +576,12 @@ impl LumeUi {
                     self.last_synced_gnome_wp = Some(current.clone());
                     tasks.push(Task::perform(
                         sync_gnome_wallpaper(current),
+                        Message::SystemWallpaperSynced,
+                    ));
+                } else {
+                    self.last_synced_gnome_wp = None;
+                    tasks.push(Task::perform(
+                        restore_gnome_wallpaper(),
                         Message::SystemWallpaperSynced,
                     ));
                 }
@@ -681,13 +703,36 @@ impl LumeUi {
 
     fn apply_wallpaper(&mut self, source: WallpaperSource) -> Task<Message> {
         let monitor = self.target_monitor.clone();
-        let mut tasks = vec![Task::perform(
-            send_req(IpcRequest::SetWallpaper {
-                source: source.clone(),
-                monitor,
-            }),
-            Message::ActionResult,
-        )];
+        if let Some(ref mon) = monitor {
+            self.config.monitors.insert(mon.clone(), source.clone());
+        } else {
+            self.config.default_wallpaper = source.clone();
+        }
+        let _ = self.config.save_default();
+
+        let mut tasks = Vec::new();
+        if self.status.is_some() {
+            tasks.push(Task::perform(
+                send_req(IpcRequest::SetWallpaper {
+                    source: source.clone(),
+                    monitor,
+                }),
+                Message::ActionResult,
+            ));
+        } else {
+            match spawn_daemon_process() {
+                Ok(()) => self.toast = Some("Starting engine".to_string()),
+                Err(err) => self.toast = Some(err),
+            }
+            tasks.push(Task::perform(
+                async {
+                    tokio::time::sleep(std::time::Duration::from_millis(800)).await;
+                    fetch_status().await
+                },
+                Message::StatusLoaded,
+            ));
+        }
+
         if self.config.sync_system_wallpaper {
             self.last_synced_gnome_wp = Some(source.clone());
             tasks.push(Task::perform(

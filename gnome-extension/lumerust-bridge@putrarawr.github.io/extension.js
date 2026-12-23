@@ -135,6 +135,7 @@ const LiveWallpaperClone = GObject.registerClass(
 
                 this._sourceDestroyId = renderer.connect('destroy', () => {
                     this._sourceDestroyId = 0;
+                    this.opacity = 0;
                     if (this._clone) {
                         this._clone.set_source(null);
                         this._clone.destroy();
