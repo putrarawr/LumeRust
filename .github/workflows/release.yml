@@ -1,0 +1,71 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - "v*"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    name: Build Linux packages
+    # Ubuntu 22.04 keeps glibc requirements low so binaries run on older & newer distros
+    runs-on: ubuntu-22.04
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install system dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            pkg-config libwayland-dev libxkbcommon-dev libx11-dev libxcursor-dev \
+            libxrandr-dev libxi-dev libfontconfig1-dev libdbus-1-dev \
+            dpkg-dev rpm file wget ca-certificates
+
+      - name: Install Rust
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Cache cargo
+        uses: Swatinem/rust-cache@v2
+
+      - name: Run tests
+        run: cargo test --workspace
+
+      - name: Build release artifacts
+        run: |
+          if [[ "${GITHUB_REF_TYPE}" == "tag" ]]; then
+            export VERSION="${GITHUB_REF_NAME#v}"
+          fi
+          chmod +x packaging/build-release.sh
+          ./packaging/build-release.sh
+
+      - name: Upload workflow artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: lumerust-linux
+          path: dist/*
+
+      - name: Publish GitHub Release
+        if: startsWith(github.ref, 'refs/tags/')
+        uses: softprops/action-gh-release@v2
+        with:
+          files: dist/*
+          generate_release_notes: true
+          body: |
+            ## Download LumeRust
+
+            Choose the package for your Linux distribution:
+
+            | Distro | Download | Install |
+            |---|---|---|
+            | Ubuntu, Debian, Mint, Pop!_OS | `lumerust_*_amd64.deb` | `sudo apt install ./lumerust_*_amd64.deb` |
+            | Fedora, openSUSE, Nobara | `lumerust-*.x86_64.rpm` | `sudo dnf install ./lumerust-*.x86_64.rpm` |
+            | Any distro (portable) | `LumeRust-*-x86_64.AppImage` | `chmod +x LumeRust-*.AppImage && ./LumeRust-*.AppImage` |
+            | Arch, CachyOS, Manjaro, manual | `lumerust-*-x86_64-linux.tar.gz` | Extract & run `./install.sh` |
+
+            > **GNOME Wayland users:** log out and back in once after installing so GNOME loads `lumerust-bridge@putrarawr.github.io`, then enable it (`gnome-extensions enable lumerust-bridge@putrarawr.github.io`).
+
+            Recommended runtime packages: `ffmpeg`, `gstreamer1.0-plugins-good`, `gstreamer1.0-vaapi`, `zenity`.

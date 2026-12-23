@@ -177,27 +177,112 @@ pub fn app_window_icon() -> Option<iced::window::Icon> {
 
 /// Software-rasterized 16:9 preview artwork matching each built-in WGSL shader.
 pub fn shader_preview_handle(shader: BuiltinShader) -> Handle {
-    let mut rgba = vec![0u8; (THUMB_W * THUMB_H * 4) as usize];
+    Handle::from_rgba(THUMB_W, THUMB_H, render_shader_rgba(shader, THUMB_W, THUMB_H))
+}
+
+/// Renders a built-in shader frame on the CPU at any 16:9 resolution.
+fn render_shader_rgba(shader: BuiltinShader, w: u32, h: u32) -> Vec<u8> {
+    let mut rgba = vec![0u8; (w * h * 4) as usize];
     let t = 2.4_f32;
 
-    for y in 0..THUMB_H {
-        let uv_y = (y as f32 + 0.5) / THUMB_H as f32;
-        for x in 0..THUMB_W {
-            let uv_x = (x as f32 + 0.5) / THUMB_W as f32;
+    for y in 0..h {
+        let uv_y = (y as f32 + 0.5) / h as f32;
+        for x in 0..w {
+            let uv_x = (x as f32 + 0.5) / w as f32;
             let (r, g, b) = match shader {
                 BuiltinShader::AuroraFlow => aurora_pixel(uv_x, uv_y, t),
                 BuiltinShader::DeepNebula => nebula_pixel(uv_x, uv_y),
                 BuiltinShader::CyberGrid => cyber_grid_pixel(uv_x, uv_y),
             };
-            let idx = ((y * THUMB_W + x) * 4) as usize;
+            let idx = ((y * w + x) * 4) as usize;
             rgba[idx] = (r.clamp(0.0, 1.0) * 255.0) as u8;
             rgba[idx + 1] = (g.clamp(0.0, 1.0) * 255.0) as u8;
             rgba[idx + 2] = (b.clamp(0.0, 1.0) * 255.0) as u8;
             rgba[idx + 3] = 255;
         }
     }
+    rgba
+}
 
-    Handle::from_rgba(THUMB_W, THUMB_H, rgba)
+/// Sets GNOME's static wallpaper (`org.gnome.desktop.background`) to a still frame of
+/// the live wallpaper. GNOME keeps drawing that static image in places the bridge can't
+/// reach (blur-my-shell's Overview backdrop, the lock screen, the strip under the top
+/// bar), which is where the old grey wallpaper kept showing through.
+pub async fn sync_gnome_wallpaper(source: WallpaperSource) -> Result<String, String> {
+    tokio::task::spawn_blocking(move || sync_gnome_wallpaper_blocking(&source))
+        .await
+        .map_err(|e| format!("Wallpaper sync task failed: {e}"))?
+}
+
+fn sync_gnome_wallpaper_blocking(source: &WallpaperSource) -> Result<String, String> {
+    let has_gsettings = Command::new("gsettings")
+        .arg("--version")
+        .output()
+        .is_ok_and(|o| o.status.success());
+    if !has_gsettings {
+        return Err("gsettings not found, skipping system wallpaper sync".to_string());
+    }
+
+    let cache_dir = dirs::cache_dir()
+        .ok_or("No cache dir")?
+        .join("lumerust")
+        .join("system");
+    std::fs::create_dir_all(&cache_dir).map_err(|e| e.to_string())?;
+
+    let still: PathBuf = match source {
+        WallpaperSource::Image { path } => path.clone(),
+        WallpaperSource::Gif { path } | WallpaperSource::Video { path } => {
+            let out = cache_dir.join(format!("still-{:016x}.jpg", hash_file_identity(path)));
+            if !out.exists() {
+                let ok = run_ffmpeg_still(path, &out, "00:00:01")
+                    || run_ffmpeg_still(path, &out, "00:00:00");
+                if !ok {
+                    return Err("Could not extract a still frame with ffmpeg".to_string());
+                }
+            }
+            out
+        }
+        WallpaperSource::BuiltinShader { shader } => {
+            let out = cache_dir.join(format!("shader-{}.png", shader.slug()));
+            if !out.exists() {
+                let (w, h) = (1920u32, 1080u32);
+                let rgba = render_shader_rgba(*shader, w, h);
+                let img: RgbaImage = ImageBuffer::from_raw(w, h, rgba)
+                    .ok_or("Shader still buffer size mismatch")?;
+                img.save(&out).map_err(|e| e.to_string())?;
+            }
+            out
+        }
+        WallpaperSource::CustomShader { .. } => {
+            return Err("Custom shaders can't be synced to the GNOME wallpaper".to_string());
+        }
+    };
+
+    let uri = format!("file://{}", still.display());
+    for key in ["picture-uri", "picture-uri-dark"] {
+        let _ = Command::new("gsettings")
+            .args(["set", "org.gnome.desktop.background", key, &uri])
+            .status();
+    }
+    let _ = Command::new("gsettings")
+        .args(["set", "org.gnome.desktop.background", "picture-options", "zoom"])
+        .status();
+    let _ = Command::new("gsettings")
+        .args(["set", "org.gnome.desktop.screensaver", "picture-uri", &uri])
+        .status();
+
+    Ok("GNOME wallpaper matched to live wallpaper".to_string())
+}
+
+fn run_ffmpeg_still(input: &Path, output: &Path, seek: &str) -> bool {
+    Command::new("ffmpeg")
+        .args(["-y", "-loglevel", "error", "-ss", seek, "-i"])
+        .arg(input)
+        .args(["-frames:v", "1", "-q:v", "2"])
+        .arg(output)
+        .status()
+        .is_ok_and(|s| s.success())
+        && output.exists()
 }
 
 /// Sleek dark monochrome grid artwork for custom `.wgsl`/`.glsl` shader files.

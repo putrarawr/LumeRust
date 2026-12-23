@@ -102,6 +102,9 @@ pub struct Config {
     pub smart_pause: SmartPauseConfig,
     pub audio: AudioConfig,
     pub playlist: PlaylistConfig,
+    /// Mirror a still frame of the live wallpaper into GNOME's static wallpaper
+    /// so Overview backdrops and the lock screen match.
+    pub sync_system_wallpaper: bool,
 }
 
 impl Default for Config {
@@ -115,6 +118,7 @@ impl Default for Config {
             smart_pause: SmartPauseConfig::default(),
             audio: AudioConfig::default(),
             playlist: PlaylistConfig::default(),
+            sync_system_wallpaper: true,
         }
     }
 }

@@ -39,7 +39,18 @@ LumeRust/
 └── install.sh             # One-command build & installer
 ```
 
-## Quick Start
+## Download
+
+Prebuilt packages for Linux are available on the [GitHub Releases](https://github.com/putrarawr/LumeRust/releases/latest) page:
+
+| Distro | Format | Command |
+|---|---|---|
+| Ubuntu / Debian / Mint / Pop!_OS | `.deb` | `sudo apt install ./lumerust_*_amd64.deb` |
+| Fedora / openSUSE / Nobara | `.rpm` | `sudo dnf install ./lumerust-*.x86_64.rpm` |
+| Any distro (portable, no install) | `.AppImage` | `chmod +x LumeRust-*.AppImage && ./LumeRust-*.AppImage` |
+| Arch / CachyOS / Manual | `.tar.gz` | Extract and run `./install.sh` |
+
+## Quick Start (Build from Source)
 
 ### Prerequisites (Ubuntu / Debian)
 ```bash

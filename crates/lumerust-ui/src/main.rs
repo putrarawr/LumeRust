@@ -22,7 +22,7 @@ use std::path::PathBuf;
 use thumbs::{
     GnomeBridgeStatus, check_gnome_bridge_status, custom_shader_placeholder,
     install_gnome_bridge_extension, load_or_generate_thumbnail, shader_preview_handle,
-    source_cache_key,
+    source_cache_key, sync_gnome_wallpaper,
 };
 
 const MAX_CONCURRENT_THUMBS: usize = 4;
@@ -30,9 +30,16 @@ const MAX_CONCURRENT_THUMBS: usize = 4;
 fn main() -> iced::Result {
     tray::spawn_tray();
 
+    // Open as a centered floating modal popup with comfortable top/bottom margin
+    // so GNOME Mutter never auto-maximizes it on 1366x768 or 1080p screens.
+    let (screen_w, screen_h) = primary_screen_size().unwrap_or((1366.0, 768.0));
+    let win_w = (screen_w * 0.74).clamp(840.0, 1100.0);
+    let win_h = (screen_h * 0.76).clamp(520.0, 720.0);
+
     let win_settings = window::Settings {
-        size: iced::Size::new(1120.0, 740.0),
-        min_size: Some(iced::Size::new(880.0, 560.0)),
+        size: iced::Size::new(win_w, win_h),
+        position: window::Position::Centered,
+        min_size: Some(iced::Size::new(780.0, 480.0)),
         icon: thumbs::app_window_icon(),
         platform_specific: window::settings::PlatformSpecific {
             application_id: "lumerust-ui".to_string(),
@@ -137,6 +144,9 @@ enum Message {
     ToggleSmartPauseBattery(bool),
     ToggleSmartPausePowerSaver(bool),
     ToggleSmartPauseLock(bool),
+    ToggleSyncSystemWallpaper(bool),
+    SystemWallpaperSynced(Result<String, String>),
+    DismissToast,
     TogglePlaylist(bool),
     ToggleShuffle(bool),
     SetPlaylistInterval(u64),
@@ -282,7 +292,14 @@ impl LumeUi {
                 Task::none()
             }
             Message::StatusLoaded(res) => {
+                if res.is_ok() && self.toast.as_deref() == Some("Starting engine") {
+                    self.toast = None;
+                }
                 self.status = res.ok();
+                Task::none()
+            }
+            Message::DismissToast => {
+                self.toast = None;
                 Task::none()
             }
             Message::ConfigLoaded(Ok(cfg)) => {
@@ -301,11 +318,7 @@ impl LumeUi {
                 ])
             }
             Message::ApplyShader(shader) => {
-                let monitor = self.target_monitor.clone();
-                Task::perform(
-                    send_req(IpcRequest::SetShader { shader, monitor }),
-                    Message::ActionResult,
-                )
+                self.apply_wallpaper(WallpaperSource::BuiltinShader { shader })
             }
             Message::AddShaderToPlaylist(shader) => Task::perform(
                 send_req(IpcRequest::PlaylistAdd {
@@ -313,13 +326,7 @@ impl LumeUi {
                 }),
                 Message::ActionResult,
             ),
-            Message::ApplySource(source) => {
-                let monitor = self.target_monitor.clone();
-                Task::perform(
-                    send_req(IpcRequest::SetWallpaper { source, monitor }),
-                    Message::ActionResult,
-                )
-            }
+            Message::ApplySource(source) => self.apply_wallpaper(source),
             Message::AddSourceToPlaylist(source) => Task::perform(
                 send_req(IpcRequest::PlaylistAdd { source }),
                 Message::ActionResult,
@@ -329,11 +336,7 @@ impl LumeUi {
                 Ok(source) => {
                     let key = source_cache_key(&source);
                     let kind = source.kind();
-                    let monitor = self.target_monitor.clone();
-                    let mut tasks = vec![Task::perform(
-                        send_req(IpcRequest::SetWallpaper { source, monitor }),
-                        Message::ActionResult,
-                    )];
+                    let mut tasks = vec![self.apply_wallpaper(source)];
                     if !self.media_thumbs.contains_key(&key) {
                         self.pending_thumbs.push_front((key, path, kind));
                         tasks.extend(self.drain_thumb_tasks());
@@ -474,6 +477,28 @@ impl LumeUi {
                 self.config.smart_pause.pause_on_power_saver = v;
                 self.push_config()
             }
+            Message::ToggleSyncSystemWallpaper(v) => {
+                self.config.sync_system_wallpaper = v;
+                let mut tasks = vec![self.push_config()];
+                if v {
+                    let current = self
+                        .status
+                        .as_ref()
+                        .map(|s| s.active_wallpaper.clone())
+                        .unwrap_or_else(|| self.config.default_wallpaper.clone());
+                    tasks.push(Task::perform(
+                        sync_gnome_wallpaper(current),
+                        Message::SystemWallpaperSynced,
+                    ));
+                }
+                Task::batch(tasks)
+            }
+            Message::SystemWallpaperSynced(res) => {
+                if let Err(err) = res {
+                    self.toast = Some(err);
+                }
+                Task::none()
+            }
             Message::ToggleSmartPauseLock(v) => {
                 self.config.smart_pause.pause_on_screen_lock = v;
                 self.push_config()
@@ -514,6 +539,24 @@ impl LumeUi {
         }
     }
 
+    fn apply_wallpaper(&self, source: WallpaperSource) -> Task<Message> {
+        let monitor = self.target_monitor.clone();
+        let mut tasks = vec![Task::perform(
+            send_req(IpcRequest::SetWallpaper {
+                source: source.clone(),
+                monitor,
+            }),
+            Message::ActionResult,
+        )];
+        if self.config.sync_system_wallpaper {
+            tasks.push(Task::perform(
+                sync_gnome_wallpaper(source),
+                Message::SystemWallpaperSynced,
+            ));
+        }
+        Task::batch(tasks)
+    }
+
     fn push_config(&self) -> Task<Message> {
         let cfg = self.config.clone();
         Task::perform(
@@ -541,7 +584,7 @@ impl LumeUi {
         let brand = row![
             text("LumeRust").size(19).color(theme::TEXT_PRIMARY),
             Space::with_width(Length::Fill),
-            text("0.1").size(11).color(theme::TEXT_MUTED),
+            text(env!("CARGO_PKG_VERSION")).size(11).color(theme::TEXT_MUTED),
         ]
         .align_y(Alignment::Center);
 
@@ -643,9 +686,9 @@ impl LumeUi {
             ]
             .height(Length::Fill),
         )
-        .width(220)
+        .width(208)
         .height(Length::Fill)
-        .padding(16)
+        .padding(14)
         .style(theme::sidebar_style)
         .into()
     }
@@ -696,10 +739,20 @@ impl LumeUi {
 
         if let Some(ref msg) = self.toast {
             body = body.push(
-                container(text(msg).size(12).color(theme::TEXT_SECONDARY))
-                    .padding([8, 12])
-                    .width(Length::Fill)
-                    .style(theme::badge_style),
+                container(
+                    row![
+                        text(msg).size(12).color(theme::TEXT_SECONDARY),
+                        Space::with_width(Length::Fill),
+                        button(text("×").size(13))
+                            .padding([2, 8])
+                            .style(theme::ghost_button)
+                            .on_press(Message::DismissToast),
+                    ]
+                    .align_y(Alignment::Center),
+                )
+                .padding([6, 12])
+                .width(Length::Fill)
+                .style(theme::badge_style),
             );
         }
 
@@ -738,15 +791,15 @@ impl LumeUi {
                     .height(Length::Fill)
                     .content_fit(ContentFit::Cover),
             )
-            .width(288)
-            .height(162)
+            .width(248)
+            .height(140)
             .style(theme::thumb_frame_style)
             .clip(true)
             .into()
         } else {
             container(text("No preview").size(12).color(theme::TEXT_MUTED))
-                .width(288)
-                .height(162)
+                .width(248)
+                .height(140)
                 .align_x(iced::alignment::Horizontal::Center)
                 .align_y(iced::alignment::Vertical::Center)
                 .style(theme::thumb_frame_style)
@@ -848,7 +901,7 @@ impl LumeUi {
             controls_row,
         ]
         .spacing(6)
-        .height(162);
+        .height(140);
 
         container(
             row![preview, meta]
@@ -1437,10 +1490,44 @@ impl LumeUi {
         .width(Length::Fill)
         .style(theme::card_style);
 
-        column![header, rendering_card, audio_card, pause_card]
+        let desktop_card = container(
+            column![
+                text("Desktop integration").size(15).color(theme::TEXT_PRIMARY),
+                setting_toggle_row(
+                    "Match GNOME wallpaper",
+                    "Copy a still frame into GNOME so Overview, lock screen, and edges match",
+                    self.config.sync_system_wallpaper,
+                    Message::ToggleSyncSystemWallpaper,
+                ),
+            ]
+            .spacing(14),
+        )
+        .padding(20)
+        .width(Length::Fill)
+        .style(theme::card_style);
+
+        column![header, rendering_card, audio_card, pause_card, desktop_card]
             .spacing(16)
             .into()
     }
+}
+
+fn primary_screen_size() -> Option<(f32, f32)> {
+    let out = std::process::Command::new("xrandr")
+        .arg("--current")
+        .output()
+        .ok()?;
+    let text = String::from_utf8_lossy(&out.stdout);
+    let line = text
+        .lines()
+        .find(|l| l.contains(" connected primary "))
+        .or_else(|| text.lines().find(|l| l.contains(" connected ")))?;
+    let geom = line
+        .split_whitespace()
+        .find(|tok| tok.contains('x') && tok.contains('+'))?;
+    let (w, rest) = geom.split_once('x')?;
+    let h = rest.split('+').next()?;
+    Some((w.parse().ok()?, h.parse().ok()?))
 }
 
 fn setting_toggle_row<'a>(

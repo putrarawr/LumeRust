@@ -115,9 +115,18 @@ const LiveWallpaperClone = GObject.registerClass(
                 }
 
                 this._destroyClone();
+                // Stretch the clone over the whole monitor background. Mutter may clamp
+                // the renderer window to the work area (minus top bar), which used to
+                // leave a strip of the static GNOME wallpaper visible at the bottom.
                 this._clone = new Clutter.Clone({
                     source: renderer,
                     pivot_point: new Graphene.Point({ x: 0.5, y: 0.5 }),
+                    x_expand: true,
+                    y_expand: true,
+                    x_align: Clutter.ActorAlign.FILL,
+                    y_align: Clutter.ActorAlign.FILL,
+                    width: this._backgroundActor.width,
+                    height: this._backgroundActor.height,
                 });
 
                 this._clone.connect('destroy', () => {
