@@ -9,6 +9,7 @@ description = "Native pure-Rust Iced GUI and System Tray for LumeRust"
 
 [dependencies]
 anyhow.workspace = true
+dirs.workspace = true
 iced.workspace = true
 ksni.workspace = true
 tokio.workspace = true
