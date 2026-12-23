@@ -190,31 +190,50 @@ pub async fn download_and_install_update(info: UpdateInfo) -> Result<String, Str
 }
 
 fn install_update_blocking(info: &UpdateInfo) -> Result<String, String> {
+    use std::os::unix::fs::PermissionsExt;
+
     let asset = info
         .asset
         .as_ref()
-        .ok_or_else(|| format!("No {} package found in release {}", info.install_kind.label(), info.tag_name))?;
+        .ok_or_else(|| {
+            format!(
+                "No {} package found in release {}",
+                info.install_kind.label(),
+                info.tag_name
+            )
+        })?;
 
-    let work_dir = std::env::temp_dir().join("lumerust-update");
+    // Use a private per-user directory (never predictable world-writable /tmp)
+    let base_dir = dirs::runtime_dir()
+        .or_else(dirs::cache_dir)
+        .ok_or_else(|| "Could not locate private user runtime/cache directory".to_string())?;
+    let work_dir = base_dir.join(format!("lumerust-update-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&work_dir);
     std::fs::create_dir_all(&work_dir)
-        .map_err(|e| format!("Failed to create temp update dir: {e}"))?;
+        .map_err(|e| format!("Failed to create private update dir: {e}"))?;
+    let _ = std::fs::set_permissions(&work_dir, std::fs::Permissions::from_mode(0o700));
 
     let downloaded = work_dir.join(&asset.name);
     download_file(&asset.download_url, &downloaded)?;
 
-    // Verify SHA-256 checksum if SHA256SUMS.txt is attached to the release
+    // Fail-closed SHA-256 verification whenever SHA256SUMS.txt is published with the release
     if let Some(ref sums_url) = info.checksums_url {
         let sums_path = work_dir.join("SHA256SUMS.txt");
-        if download_file(sums_url, &sums_path).is_ok()
-            && let Ok(sums_body) = std::fs::read_to_string(&sums_path)
-            && let Some(expected_hash) = find_expected_sha256(&sums_body, &asset.name)
-        {
-            let actual_hash = compute_sha256(&downloaded)?;
-            if !actual_hash.eq_ignore_ascii_case(&expected_hash) {
-                let _ = std::fs::remove_file(&downloaded);
-                return Err("SHA-256 checksum mismatch; update aborted".to_string());
-            }
+        download_file(sums_url, &sums_path)
+            .map_err(|e| format!("Failed to download SHA256SUMS.txt for verification: {e}"))?;
+        let sums_body = std::fs::read_to_string(&sums_path)
+            .map_err(|e| format!("Failed to read SHA256SUMS.txt: {e}"))?;
+        let expected_hash = find_expected_sha256(&sums_body, &asset.name).ok_or_else(|| {
+            let _ = std::fs::remove_file(&downloaded);
+            format!(
+                "Asset '{}' missing from SHA256SUMS.txt; update aborted",
+                asset.name
+            )
+        })?;
+        let actual_hash = compute_sha256(&downloaded)?;
+        if !actual_hash.eq_ignore_ascii_case(&expected_hash) {
+            let _ = std::fs::remove_file(&downloaded);
+            return Err("SHA-256 checksum mismatch; update aborted".to_string());
         }
     }
 

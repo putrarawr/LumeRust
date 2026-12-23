@@ -377,6 +377,11 @@ async fn run_ipc_server(shared: Arc<RwLock<SharedState>>, proxy: EventLoopProxy<
     }
     let listener = match UnixListener::bind(&path) {
         Ok(l) => {
+            #[cfg(unix)]
+            {
+                use std::os::unix::fs::PermissionsExt;
+                let _ = std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o600));
+            }
             info!("IPC server listening at {}", path.display());
             l
         }
@@ -414,6 +419,17 @@ async fn run_ipc_server(shared: Arc<RwLock<SharedState>>, proxy: EventLoopProxy<
 }
 
 fn current_process_rss_mb() -> f32 {
+    // Prefer Proportional Set Size (PSS) for accurate unique memory accounting
+    if let Ok(smaps) = std::fs::read_to_string("/proc/self/smaps_rollup") {
+        for line in smaps.lines() {
+            if let Some(rest) = line.strip_prefix("Pss:")
+                && let Some(kb_str) = rest.split_whitespace().next()
+                && let Ok(kb) = kb_str.parse::<f32>()
+            {
+                return (kb / 1024.0 * 10.0).round() / 10.0;
+            }
+        }
+    }
     let Ok(status) = std::fs::read_to_string("/proc/self/status") else {
         return 0.0;
     };

@@ -190,22 +190,24 @@ pub async fn pick_library_folder() -> Option<PathBuf> {
     .flatten()
 }
 
-/// Launches `lumerustd`, preferring a sibling binary next to `lumerust-ui` before `$PATH`.
+/// Launches `lumerustd`, preferring a sibling binary next to `lumerust-ui` before `$PATH`,
+/// and reaps the child handle in a background thread so it never turns into a `<defunct>` zombie.
 pub fn spawn_daemon_process() -> Result<(), String> {
-    if let Ok(exe) = std::env::current_exe()
+    let mut cmd = if let Ok(exe) = std::env::current_exe()
         && let Some(dir) = exe.parent()
+        && dir.join("lumerustd").exists()
     {
-        let sibling = dir.join("lumerustd");
-        if sibling.exists() {
-            return Command::new(sibling)
-                .spawn()
-                .map(|_| ())
-                .map_err(|e| format!("Failed to start sibling lumerustd: {e}"));
-        }
-    }
+        Command::new(dir.join("lumerustd"))
+    } else {
+        Command::new("lumerustd")
+    };
 
-    Command::new("lumerustd")
+    let mut child = cmd
         .spawn()
-        .map(|_| ())
-        .map_err(|e| format!("Failed to start lumerustd from PATH: {e}"))
+        .map_err(|e| format!("Failed to start lumerustd: {e}"))?;
+
+    std::thread::spawn(move || {
+        let _ = child.wait();
+    });
+    Ok(())
 }

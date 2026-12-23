@@ -180,7 +180,7 @@ async fn poll_system_signals(
 
 fn detect_other_audio_streams() -> bool {
     let Ok(output) = Command::new("pactl")
-        .args(["list", "sink-inputs", "short"])
+        .args(["list", "sink-inputs"])
         .output()
     else {
         return false;
@@ -189,6 +189,16 @@ fn detect_other_audio_streams() -> bool {
         return false;
     }
     let text = String::from_utf8_lossy(&output.stdout);
-    // Count non-empty lines; >0 means at least one app is outputting audio
-    text.lines().filter(|l| !l.trim().is_empty()).count() > 0
+    // Split by "Sink Input #" blocks and ignore our own GStreamer/LumeRust audio streams
+    for block in text.split("Sink Input #").skip(1) {
+        let lower = block.to_ascii_lowercase();
+        if lower.contains("corked: yes") {
+            continue;
+        }
+        if lower.contains("gst-launch-1.0") || lower.contains("lumerustd") {
+            continue;
+        }
+        return true;
+    }
+    false
 }

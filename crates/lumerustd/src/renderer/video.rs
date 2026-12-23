@@ -147,11 +147,19 @@ impl VideoPlayer {
                             break;
                         }
                         if let Ok(mut slot) = latest_frame.lock() {
-                            *slot = Some(VideoFrame {
-                                width,
-                                height,
-                                rgba: buf.clone(),
-                            });
+                            match slot.as_mut() {
+                                Some(existing) if existing.rgba.len() == buf.len() => {
+                                    // Zero-allocation swap with previously buffered frame
+                                    std::mem::swap(&mut existing.rgba, &mut buf);
+                                }
+                                _ => {
+                                    *slot = Some(VideoFrame {
+                                        width,
+                                        height,
+                                        rgba: std::mem::replace(&mut buf, vec![0u8; frame_bytes]),
+                                    });
+                                }
+                            }
                         }
                     }
 
@@ -196,7 +204,6 @@ fn spawn_gstreamer(
     muted: bool,
     volume: f32,
 ) -> Result<Child> {
-    let uri = format!("file://{}", path.display());
     info!(
         "Starting GStreamer VA-API video pipeline for {} ({}x{} @ {}fps, muted={})",
         path.display(),
@@ -206,10 +213,14 @@ fn spawn_gstreamer(
         muted
     );
 
+    // Use `filesrc location=<path> ! decodebin` instead of `uridecodebin uri=file://...`
+    // so filenames containing spaces, `#`, `?`, or Unicode characters play reliably.
     let mut args = vec![
         "-q".to_string(),
-        "uridecodebin".to_string(),
-        format!("uri={uri}"),
+        "filesrc".to_string(),
+        format!("location={}", path.display()),
+        "!".to_string(),
+        "decodebin".to_string(),
         "name=dec".to_string(),
         "dec.".to_string(),
         "!".to_string(),

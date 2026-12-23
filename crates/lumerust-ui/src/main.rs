@@ -5,8 +5,8 @@ mod tray;
 mod updater;
 
 use iced::widget::{
-    Space, button, column, container, horizontal_rule, image as img_widget, row, scrollable,
-    slider, text, text_input, toggler,
+    Space, button, column, container, image as img_widget, row, scrollable, slider, text,
+    text_input, toggler,
 };
 use iced::{Alignment, ContentFit, Element, Length, Padding, Task, window};
 use library::{
@@ -36,15 +36,15 @@ const MAX_CONCURRENT_THUMBS: usize = 4;
 fn main() -> iced::Result {
     tray::spawn_tray();
 
-    // Open as a centered floating modal popup with clear top & bottom breathing room
+    // Centered floating modal popup with clean top & bottom gaps
     let (screen_w, screen_h) = primary_screen_size().unwrap_or((1366.0, 768.0));
-    let win_w = (screen_w * 0.76).clamp(880.0, 1140.0);
-    let win_h = (screen_h * 0.78).clamp(540.0, 720.0);
+    let win_w = (screen_w * 0.78).clamp(920.0, 1180.0);
+    let win_h = (screen_h * 0.78).clamp(560.0, 740.0);
 
     let win_settings = window::Settings {
         size: iced::Size::new(win_w, win_h),
         position: window::Position::Centered,
-        min_size: Some(iced::Size::new(820.0, 500.0)),
+        min_size: Some(iced::Size::new(860.0, 520.0)),
         icon: thumbs::app_window_icon(),
         platform_specific: window::settings::PlatformSpecific {
             application_id: "lumerust-ui".to_string(),
@@ -66,6 +66,28 @@ enum NavTab {
     Shaders,
     Playlist,
     Settings,
+}
+
+impl NavTab {
+    fn breadcrumb(&self) -> &'static str {
+        match self {
+            Self::Overview => "Dashboard",
+            Self::Wallpapers => "Wallpapers",
+            Self::Shaders => "Shaders",
+            Self::Playlist => "Playlist",
+            Self::Settings => "Settings",
+        }
+    }
+
+    fn headline(&self) -> &'static str {
+        match self {
+            Self::Overview => "Wallpaper Studio",
+            Self::Wallpapers => "My Wallpapers",
+            Self::Shaders => "GPU Shaders",
+            Self::Playlist => "Auto-Rotate Playlist",
+            Self::Settings => "Engine Settings",
+        }
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -338,7 +360,6 @@ impl LumeUi {
                     if self.toast.as_deref() == Some("Starting engine") {
                         self.toast = None;
                     }
-                    // Automatically sync GNOME's Overview/LockScreen backdrop once for the active wallpaper
                     if self.config.sync_system_wallpaper
                         && self.last_synced_gnome_wp.as_ref() != Some(&st.active_wallpaper)
                     {
@@ -404,10 +425,13 @@ impl LumeUi {
                 self.rebuild_library_items();
                 let mut tasks = self.drain_thumb_tasks();
                 if added > 0 {
-                    let msg = format!("Imported {added} wallpaper{}", if added == 1 { "" } else { "s" });
+                    let msg = format!(
+                        "Imported {added} wallpaper{}",
+                        if added == 1 { "" } else { "s" }
+                    );
                     tasks.push(self.save_and_sync_config(&msg));
                 } else {
-                    self.toast = Some("Selected file(s) already in your collection".to_string());
+                    self.toast = Some("Selected file(s) already in collection".to_string());
                 }
                 Task::batch(tasks)
             }
@@ -494,7 +518,6 @@ impl LumeUi {
                         async {
                             let res = send_req(IpcRequest::Shutdown).await;
                             tokio::time::sleep(std::time::Duration::from_millis(250)).await;
-                            // Safety net in case a stale/duplicate lumerustd process is still alive
                             let _ = std::process::Command::new("pkill")
                                 .args(["-x", "lumerustd"])
                                 .status();
@@ -791,110 +814,116 @@ impl LumeUi {
     }
 
     fn view(&self) -> Element<'_, Message> {
-        row![self.view_sidebar(), self.view_main()]
+        // Borderless outer obsidian frame (#0A0A0C) nesting a rounded workspace panel (#101013)
+        let shell_row = row![self.view_sidebar(), self.view_workspace()]
+            .spacing(10)
             .height(Length::Fill)
+            .width(Length::Fill);
+
+        container(shell_row)
+            .padding(10)
             .width(Length::Fill)
+            .height(Length::Fill)
+            .style(theme::shell_style)
             .into()
     }
 
     fn view_sidebar(&self) -> Element<'_, Message> {
         let brand = row![
-            text("LumeRust").size(18).color(theme::TEXT_PRIMARY),
+            column![
+                text("LumeRust").size(16).color(theme::TEXT_PRIMARY),
+                text("Linux Engine").size(11).color(theme::TEXT_MUTED),
+            ]
+            .spacing(1),
             Space::with_width(Length::Fill),
             container(
                 text(format!("v{CURRENT_VERSION}"))
                     .size(10)
-                    .color(theme::TEXT_SECONDARY)
+                    .color(theme::ACCENT_DARK)
             )
-            .padding([3, 7])
-            .style(theme::badge_style),
+            .padding([3, 8])
+            .style(theme::white_pill_badge),
         ]
+        .padding([4, 6])
         .align_y(Alignment::Center);
 
-        let nav_workspace = column![
-            text("Workspace").size(11).color(theme::TEXT_MUTED),
+        let menu_section = column![
+            container(text("Menu").size(11).color(theme::TEXT_MUTED)).padding([0, 10]),
             Space::with_height(4),
-            self.nav_btn("Overview", NavTab::Overview, None),
+            self.nav_btn("Dashboard", NavTab::Overview, None),
             self.nav_btn(
                 "Wallpapers",
                 NavTab::Wallpapers,
-                Some(self.library_items.len()),
+                (!self.library_items.is_empty()).then_some(self.library_items.len()),
             ),
             self.nav_btn("Shaders", NavTab::Shaders, Some(builtin_shaders().len())),
             self.nav_btn(
                 "Playlist",
                 NavTab::Playlist,
-                Some(self.config.playlist.items.len()),
+                (!self.config.playlist.items.is_empty())
+                    .then_some(self.config.playlist.items.len()),
             ),
         ]
         .spacing(4);
 
-        let nav_system = column![
-            text("System").size(11).color(theme::TEXT_MUTED),
+        let system_section = column![
+            container(text("System").size(11).color(theme::TEXT_MUTED)).padding([0, 10]),
             Space::with_height(4),
             self.nav_btn("Settings", NavTab::Settings, None),
         ]
         .spacing(4);
 
-        let engine_card = if let Some(ref st) = self.status {
-            let state_line = if st.paused {
-                format!("Paused · {}", st.pause_reason.as_deref().unwrap_or("manual"))
+        let spotlight = if let Some(ref st) = self.status {
+            let mem_str = if st.memory_mb > 0.1 {
+                format!("{:.1} MB", st.memory_mb)
             } else {
-                format!("Live · {} fps", st.fps_cap)
+                "Active".to_string()
             };
-
             container(
                 column![
                     row![
-                        text("●").size(8).color(theme::STATUS_LIVE),
-                        text(state_line).size(12).color(theme::TEXT_PRIMARY),
+                        text(if st.paused { "Paused" } else { "Live" })
+                            .size(12)
+                            .color(theme::TEXT_PRIMARY),
+                        Space::with_width(Length::Fill),
+                        container(text(mem_str).size(10).color(theme::ACCENT_DARK))
+                            .padding([2, 7])
+                            .style(theme::white_pill_badge),
                     ]
-                    .spacing(6)
                     .align_y(Alignment::Center),
                     text(&st.backend).size(11).color(theme::TEXT_MUTED),
-                    Space::with_height(4),
-                    row![
-                        button(
-                            text(if st.paused { "Resume" } else { "Pause" })
-                                .size(12)
-                                .width(Length::Fill)
-                                .align_x(iced::alignment::Horizontal::Center)
-                        )
-                        .width(Length::FillPortion(2))
-                        .padding([7, 8])
-                        .style(theme::secondary_button)
-                        .on_press(Message::TogglePause),
-                        button(
-                            text("Stop")
-                                .size(12)
-                                .width(Length::Fill)
-                                .align_x(iced::alignment::Horizontal::Center)
-                        )
-                        .width(Length::FillPortion(1))
-                        .padding([7, 6])
-                        .style(theme::ghost_button)
-                        .on_press(Message::StopDaemon),
-                    ]
-                    .spacing(6),
+                    Space::with_height(6),
+                    button(
+                        text(if st.paused { "Resume" } else { "Pause" })
+                            .size(12)
+                            .width(Length::Fill)
+                            .align_x(iced::alignment::Horizontal::Center)
+                    )
+                    .width(Length::Fill)
+                    .padding([8, 10])
+                    .style(theme::tonal_button)
+                    .on_press(Message::TogglePause),
                 ]
-                .spacing(6),
+                .spacing(4),
             )
-            .padding(12)
+            .padding(14)
             .width(Length::Fill)
-            .style(theme::card_style)
+            .style(theme::spotlight_card_style)
         } else {
             container(
                 column![
                     row![
-                        text("○").size(8).color(theme::STATUS_OFF),
-                        text("Engine offline").size(12).color(theme::TEXT_SECONDARY),
+                        text("Engine Off").size(12).color(theme::TEXT_SECONDARY),
+                        Space::with_width(Length::Fill),
+                        container(text("Idle").size(10).color(theme::TEXT_SECONDARY))
+                            .padding([2, 7])
+                            .style(theme::subtle_pill_badge),
                     ]
-                    .spacing(6)
                     .align_y(Alignment::Center),
-                    text("Start daemon to render")
+                    text("0 MB background RAM")
                         .size(11)
                         .color(theme::TEXT_MUTED),
-                    Space::with_height(4),
+                    Space::with_height(6),
                     button(
                         text("Start engine")
                             .size(12)
@@ -906,29 +935,28 @@ impl LumeUi {
                     .style(theme::primary_button)
                     .on_press(Message::StartDaemon),
                 ]
-                .spacing(6),
+                .spacing(4),
             )
-            .padding(12)
+            .padding(14)
             .width(Length::Fill)
-            .style(theme::card_style)
+            .style(theme::spotlight_card_style)
         };
 
         container(
             column![
                 brand,
                 Space::with_height(20),
-                nav_workspace,
+                menu_section,
                 Space::with_height(18),
-                nav_system,
+                system_section,
                 Space::with_height(Length::Fill),
-                engine_card,
+                spotlight,
             ]
             .height(Length::Fill),
         )
-        .width(212)
+        .width(196)
         .height(Length::Fill)
-        .padding(14)
-        .style(theme::sidebar_style)
+        .padding([8, 4])
         .into()
     }
 
@@ -941,20 +969,64 @@ impl LumeUi {
         let active = self.active_tab == tab;
         let mut r = row![text(label).size(13)].align_y(Alignment::Center);
         if let Some(c) = count {
-            r = r
-                .push(Space::with_width(Length::Fill))
-                .push(text(c.to_string()).size(11).color(theme::TEXT_MUTED));
+            let pill = if active {
+                container(text(c.to_string()).size(10).color(theme::ACCENT_DARK))
+                    .padding([2, 7])
+                    .style(theme::white_pill_badge)
+            } else {
+                container(text(c.to_string()).size(10).color(theme::TEXT_SECONDARY))
+                    .padding([2, 7])
+                    .style(theme::subtle_pill_badge)
+            };
+            r = r.push(Space::with_width(Length::Fill)).push(pill);
         }
         button(r)
             .width(Length::Fill)
-            .padding([8, 12])
+            .padding([9, 12])
             .style(theme::nav_button(active))
             .on_press(Message::SelectTab(tab))
             .into()
     }
 
-    fn view_main(&self) -> Element<'_, Message> {
-        let mut body = column![].spacing(16);
+    fn view_workspace(&self) -> Element<'_, Message> {
+        // Top header bar inside the rounded workspace canvas (exact rhythm of reference)
+        let breadcrumb = row![
+            text("LumeRust").size(11).color(theme::TEXT_MUTED),
+            text("/").size(11).color(theme::TEXT_MUTED),
+            text(self.active_tab.breadcrumb())
+                .size(11)
+                .color(theme::TEXT_PRIMARY),
+        ]
+        .spacing(6);
+
+        let top_bar = row![
+            column![
+                breadcrumb,
+                Space::with_height(4),
+                text(self.active_tab.headline())
+                    .size(22)
+                    .color(theme::TEXT_PRIMARY),
+            ]
+            .spacing(0),
+            Space::with_width(Length::Fill),
+            text_input("Search", &self.search_query)
+                .on_input(Message::SearchChanged)
+                .padding([9, 14])
+                .style(theme::mono_input)
+                .width(190),
+            button(text("Refresh").size(12))
+                .padding([9, 14])
+                .style(theme::tonal_button)
+                .on_press(Message::Refresh),
+            button(text("Import").size(12))
+                .padding([9, 18])
+                .style(theme::primary_button)
+                .on_press(Message::ImportFiles),
+        ]
+        .spacing(10)
+        .align_y(Alignment::End);
+
+        let mut body = column![top_bar].spacing(18);
 
         if matches!(
             self.bridge_status,
@@ -962,7 +1034,7 @@ impl LumeUi {
         ) {
             let msg = match self.bridge_status {
                 GnomeBridgeStatus::Missing => {
-                    "GNOME Bridge extension not installed — wallpaper runs in a window until installed"
+                    "GNOME Bridge extension not installed — click Sync extension so wallpapers sit behind icons"
                 }
                 _ => {
                     "GNOME Bridge synced — log out and back in once to activate background pinning"
@@ -975,7 +1047,7 @@ impl LumeUi {
                         Space::with_width(Length::Fill),
                         button(text("Sync extension").size(12))
                             .padding([6, 12])
-                            .style(theme::secondary_button)
+                            .style(theme::tonal_button)
                             .on_press(Message::SyncGnomeBridge),
                     ]
                     .spacing(12)
@@ -1080,9 +1152,9 @@ impl LumeUi {
                     ]
                     .align_y(Alignment::Center),
                 )
-                .padding([6, 12])
+                .padding([8, 14])
                 .width(Length::Fill)
-                .style(theme::badge_style),
+                .style(theme::notice_style),
             );
         }
 
@@ -1097,369 +1169,375 @@ impl LumeUi {
         body = body.push(content);
 
         container(
-            scrollable(body.padding(Padding::from([20, 24])))
+            scrollable(body.padding(Padding::from([22, 24])))
                 .style(theme::mono_scrollable)
                 .height(Length::Fill)
                 .width(Length::Fill),
         )
         .width(Length::Fill)
         .height(Length::Fill)
+        .style(theme::workspace_style)
         .into()
     }
 
     fn view_overview(&self) -> Element<'_, Message> {
-        let header = row![
-            column![
-                text("Overview").size(22).color(theme::TEXT_PRIMARY),
-                text("Wallpaper engine dashboard & collection")
-                    .size(12)
-                    .color(theme::TEXT_MUTED),
+        // Exact 2-column asymmetric layout from reference: Left (7) + Right Rail (4)
+        let left_col = column![
+            row![
+                container(self.view_hero_stage_card()).width(Length::FillPortion(1)),
+                container(self.view_telemetry_chart_card()).width(Length::FillPortion(1)),
             ]
-            .spacing(2),
-            Space::with_width(Length::Fill),
-            button(text("Refresh").size(12))
-                .padding([8, 12])
-                .style(theme::ghost_button)
-                .on_press(Message::Refresh),
-            button(text("+ Import").size(12))
-                .padding([8, 16])
-                .style(theme::primary_button)
-                .on_press(Message::ImportFiles),
+            .spacing(14),
+            self.view_collection_panel(true),
         ]
-        .spacing(8)
-        .align_y(Alignment::Center);
+        .spacing(14)
+        .width(Length::FillPortion(7));
 
-        // 4-Column Admin KPI Bento Row (100% real telemetry)
-        let ram_val = match self.status.as_ref() {
-            Some(s) if s.memory_mb > 0.1 => format!("{:.1} MB", s.memory_mb),
-            Some(_) => "Active".to_string(),
-            None => "Offline".to_string(),
-        };
-        let ram_sub = if self.status.is_some() {
-            "lumerustd RSS"
-        } else {
-            "Daemon stopped"
-        };
-
-        let fps_val = format!("{} fps", self.config.performance.fps_cap);
-        let fps_sub = format!(
-            "{} · {}",
-            self.config.performance.scale_mode.label(),
-            if self.config.performance.hardware_decode {
-                "VA-API"
-            } else {
-                "Software"
-            }
-        );
-
-        let col_val = format!("{}", self.library_items.len());
-        let col_sub = format!("{} in playlist", self.config.playlist.items.len());
-
-        let mon_count = self.status.as_ref().map(|s| s.monitors.len()).unwrap_or(1);
-        let mon_val = format!(
-            "{mon_count} display{}",
-            if mon_count == 1 { "" } else { "s" }
-        );
-        let mon_sub = match self.status.as_ref() {
-            Some(s) if s.paused => format!("Paused · {}", s.pause_reason.as_deref().unwrap_or("manual")),
-            Some(_) => "Rendering live".to_string(),
-            None => "Standby".to_string(),
-        };
-
-        let kpi_row = row![
-            kpi_card("Engine memory", ram_val, ram_sub.to_string()),
-            kpi_card("Frame rate", fps_val, fps_sub),
-            kpi_card("Collection", col_val, col_sub),
-            kpi_card("Displays", mon_val, mon_sub),
+        let right_col = column![
+            self.view_quick_shaders_rail(),
+            self.view_engine_detail_card(),
         ]
-        .spacing(12);
+        .spacing(14)
+        .width(Length::FillPortion(4));
 
-        // Asymmetric Middle Bento: Active Stage (left) + Breakdown & Health (right)
-        let middle_bento = row![
-            container(self.view_active_stage_bento()).width(Length::FillPortion(5)),
-            container(self.view_health_bento()).width(Length::FillPortion(3)),
-        ]
-        .spacing(12);
-
-        // Bottom: User's Imported Wallpapers Grid (empty by default until user imports!)
-        let collection_header = row![
-            column![
-                text("My wallpapers").size(15).color(theme::TEXT_PRIMARY),
-                text(if self.library_items.is_empty() {
-                    "Import videos, GIFs, images, or shaders to start your collection".to_string()
-                } else {
-                    format!("{} imported item(s)", self.library_items.len())
-                })
-                .size(11)
-                .color(theme::TEXT_MUTED),
-            ]
-            .spacing(2),
-            Space::with_width(Length::Fill),
-            if !self.library_items.is_empty() {
-                Element::from(
-                    button(text("Manage all →").size(12))
-                        .padding([6, 12])
-                        .style(theme::ghost_button)
-                        .on_press(Message::SelectTab(NavTab::Wallpapers)),
-                )
-            } else {
-                Element::from(
-                    button(text("Browse shaders →").size(12))
-                        .padding([6, 12])
-                        .style(theme::ghost_button)
-                        .on_press(Message::SelectTab(NavTab::Shaders)),
-                )
-            },
-        ]
-        .align_y(Alignment::Center);
-
-        let collection_view = if self.library_items.is_empty() {
-            self.view_empty_upload_card()
-        } else {
-            let preview_slice: Vec<&LibraryItem> = self.library_items.iter().take(6).collect();
-            self.view_wallpaper_grid(&preview_slice)
-        };
-
-        column![header, kpi_row, middle_bento, collection_header, collection_view]
-            .spacing(16)
-            .into()
+        row![left_col, right_col].spacing(16).into()
     }
 
-    fn view_active_stage_bento(&self) -> Element<'_, Message> {
-        let active_source = self.active_source();
-        let preview: Element<'_, Message> = if let Some(handle) = self.preview_for_source(active_source)
-        {
+    /// Left top hero card (mirrors "Customise your Portfolio [Getting started]")
+    fn view_hero_stage_card(&self) -> Element<'_, Message> {
+        let active = self.active_source();
+        let preview: Element<'_, Message> = if let Some(handle) = self.preview_for_source(active) {
             container(
                 img_widget(handle)
                     .width(Length::Fill)
                     .height(Length::Fill)
                     .content_fit(ContentFit::Cover),
             )
-            .width(224)
-            .height(126)
+            .width(Length::Fill)
+            .height(104)
             .style(theme::thumb_frame_style)
             .clip(true)
             .into()
         } else {
             container(text("No preview").size(11).color(theme::TEXT_MUTED))
-                .width(224)
-                .height(126)
+                .width(Length::Fill)
+                .height(104)
                 .align_x(iced::alignment::Horizontal::Center)
                 .align_y(iced::alignment::Vertical::Center)
                 .style(theme::thumb_frame_style)
                 .into()
         };
 
-        let title = truncate_label(&clean_source_title(active_source), 22);
-        let kind_label = source_kind_label(active_source);
+        let title = truncate_label(&clean_source_title(active), 22);
+        let subtitle = format!(
+            "{} · {} fps · {}",
+            source_kind_label(active),
+            self.config.performance.fps_cap,
+            self.config.performance.scale_mode.label()
+        );
 
-        let mut fps_seg = row![].spacing(2);
-        for fps in [24u32, 30, 60] {
-            fps_seg = fps_seg.push(
-                button(text(format!("{fps}")).size(11))
-                    .padding([4, 8])
-                    .style(theme::segment_button(self.config.performance.fps_cap == fps))
-                    .on_press(Message::SetFps(fps)),
-            );
-        }
-        let fps_control = container(fps_seg)
-            .padding(2)
-            .style(theme::segment_shell_style);
-
-        let controls = row![
-            button(
-                text(if self.status.as_ref().is_some_and(|s| s.paused) {
-                    "Resume"
-                } else {
-                    "Pause"
-                })
-                .size(11)
-            )
-            .padding([6, 10])
-            .style(theme::secondary_button)
-            .on_press(Message::TogglePause),
-            button(
-                text(if self.config.audio.muted {
-                    "Muted"
-                } else {
-                    "Sound"
-                })
-                .size(11)
-            )
-            .padding([6, 10])
-            .style(theme::secondary_button)
-            .on_press(Message::ToggleMute(!self.config.audio.muted)),
-            fps_control,
-        ]
-        .spacing(6)
-        .align_y(Alignment::Center);
-
-        let right_meta = column![
-            text("Active stage").size(11).color(theme::TEXT_MUTED),
-            text(title).size(18).color(theme::TEXT_PRIMARY),
-            text(format!("{kind_label} · {}", self.config.performance.scale_mode.label()))
-                .size(12)
-                .color(theme::TEXT_SECONDARY),
-            Space::with_height(Length::Fill),
-            controls,
-        ]
-        .spacing(4)
-        .height(126)
-        .width(Length::Fill);
-
-        container(
-            row![preview, right_meta]
-                .spacing(16)
-                .align_y(Alignment::Center),
-        )
-        .padding(16)
-        .width(Length::Fill)
-        .style(theme::card_style)
-        .into()
-    }
-
-    fn view_health_bento(&self) -> Element<'_, Message> {
-        let mut videos = 0u32;
-        let mut gifs = 0u32;
-        let mut images = 0u32;
-        let mut shaders = 0u32;
-        for item in &self.library_items {
-            match item.kind() {
-                WallpaperKind::Video => videos += 1,
-                WallpaperKind::Gif => gifs += 1,
-                WallpaperKind::Image => images += 1,
-                WallpaperKind::CustomShader | WallpaperKind::BuiltinShader => shaders += 1,
-            }
-        }
-        let total = (videos + gifs + images + shaders).max(1);
-
-        let bars = column![
-            metric_bar_row("Videos", videos, total, 0.90),
-            metric_bar_row("Images & GIFs", images + gifs, total, 0.62),
-            metric_bar_row("Custom shaders", shaders, total, 0.42),
-        ]
-        .spacing(8);
-
-        let rules_active = self.active_pause_rules_count();
+        let (cta_label, cta_msg) = if self.library_items.is_empty() {
+            ("Import wallpaper", Message::ImportFiles)
+        } else if self.status.is_some() {
+            let label = if self.status.as_ref().is_some_and(|s| s.paused) {
+                "Resume playback"
+            } else {
+                "Pause playback"
+            };
+            (label, Message::TogglePause)
+        } else {
+            ("Start engine", Message::StartDaemon)
+        };
 
         container(
             column![
-                row![
-                    text("System status").size(13).color(theme::TEXT_PRIMARY),
-                    Space::with_width(Length::Fill),
-                    text(format!("{rules_active}/5 rules"))
-                        .size(11)
-                        .color(theme::TEXT_MUTED),
-                ]
-                .align_y(Alignment::Center),
-                bars,
-                horizontal_rule(1),
-                row![
-                    text(if self.config.sync_system_wallpaper {
-                        "GNOME backdrop sync: On"
-                    } else {
-                        "GNOME backdrop sync: Off"
-                    })
-                    .size(11)
-                    .color(theme::TEXT_SECONDARY),
-                    Space::with_width(Length::Fill),
-                    button(text("Sync now").size(11))
-                        .padding([4, 9])
-                        .style(theme::secondary_button)
-                        .on_press(Message::SyncGnomeBackdropNow),
-                ]
-                .align_y(Alignment::Center),
-            ]
-            .spacing(10),
-        )
-        .padding(16)
-        .width(Length::Fill)
-        .style(theme::card_style)
-        .into()
-    }
-
-    fn view_empty_upload_card(&self) -> Element<'_, Message> {
-        container(
-            column![
-                text("No wallpapers imported yet")
-                    .size(16)
-                    .color(theme::TEXT_PRIMARY),
-                text("Upload MP4, WebM, MKV, GIF, PNG, JPG, or WGSL files to build your personal grid.")
-                    .size(12)
-                    .color(theme::TEXT_MUTED),
-                Space::with_height(8),
-                row![
-                    button(text("+ Import files").size(12))
-                        .padding([9, 18])
-                        .style(theme::primary_button)
-                        .on_press(Message::ImportFiles),
-                    button(text("Import folder").size(12))
-                        .padding([9, 16])
-                        .style(theme::secondary_button)
-                        .on_press(Message::ImportFolder),
-                ]
-                .spacing(10),
-            ]
-            .spacing(6)
-            .align_x(Alignment::Center),
-        )
-        .padding(Padding::from([34, 24]))
-        .width(Length::Fill)
-        .align_x(iced::alignment::Horizontal::Center)
-        .style(theme::dropzone_style)
-        .into()
-    }
-
-    fn view_wallpapers(&self) -> Element<'_, Message> {
-        let header = row![
-            column![
-                text("Wallpapers").size(22).color(theme::TEXT_PRIMARY),
-                text(format!("{} item(s) in your collection", self.library_items.len()))
-                    .size(12)
-                    .color(theme::TEXT_MUTED),
-            ]
-            .spacing(2),
-            Space::with_width(Length::Fill),
-            button(text("Import folder").size(12))
-                .padding([8, 12])
-                .style(theme::secondary_button)
-                .on_press(Message::ImportFolder),
-            button(text("+ Import files").size(12))
-                .padding([8, 16])
+                preview,
+                Space::with_height(4),
+                text(title).size(16).color(theme::TEXT_PRIMARY),
+                text(subtitle).size(12).color(theme::TEXT_SECONDARY),
+                Space::with_height(6),
+                button(
+                    text(cta_label)
+                        .size(12)
+                        .width(Length::Fill)
+                        .align_x(iced::alignment::Horizontal::Center)
+                )
+                .width(Length::Fill)
+                .padding([10, 14])
                 .style(theme::primary_button)
-                .on_press(Message::ImportFiles),
-        ]
-        .spacing(8)
-        .align_y(Alignment::Center);
+                .on_press(cta_msg),
+            ]
+            .spacing(4),
+        )
+        .padding(16)
+        .width(Length::Fill)
+        .style(theme::card_style)
+        .into()
+    }
 
-        if self.library_items.is_empty() {
-            return column![header, self.view_empty_upload_card()]
-                .spacing(16)
-                .into();
+    /// Right top telemetry card with vertical monochrome bars (mirrors "Eth/USDT" chart card)
+    fn view_telemetry_chart_card(&self) -> Element<'_, Message> {
+        let mem_mb = self.status.as_ref().map(|s| s.memory_mb).unwrap_or(0.0);
+        let fps = self.config.performance.fps_cap;
+        let rules = self.active_pause_rules_count() as f32;
+        let col_count = self.library_items.len() as f32;
+        let pl_count = self.config.playlist.items.len() as f32;
+        let is_live = self.status.as_ref().is_some_and(|s| !s.paused);
+
+        // 7 real proportional vertical telemetry bars (0..100%)
+        let bars: [(&str, u16, bool); 7] = [
+            ("FPS", ((fps as f32 / 60.0) * 100.0).clamp(18.0, 100.0) as u16, is_live),
+            (
+                "RAM",
+                if mem_mb > 0.1 {
+                    ((mem_mb / 120.0) * 100.0).clamp(18.0, 96.0) as u16
+                } else {
+                    12
+                },
+                mem_mb > 0.1,
+            ),
+            (
+                "GPU",
+                if self.config.performance.hardware_decode { 82 } else { 38 },
+                self.config.performance.hardware_decode,
+            ),
+            ("Lib", ((col_count / 12.0) * 100.0).clamp(14.0, 96.0) as u16, col_count > 0.0),
+            ("Que", ((pl_count / 8.0) * 100.0).clamp(14.0, 92.0) as u16, pl_count > 0.0),
+            ("Pau", ((rules / 5.0) * 100.0).clamp(18.0, 100.0) as u16, rules > 0.0),
+            (
+                "Vol",
+                if self.config.audio.muted {
+                    14
+                } else {
+                    (self.config.audio.volume * 100.0).clamp(18.0, 100.0) as u16
+                },
+                !self.config.audio.muted,
+            ),
+        ];
+
+        let mut chart_row = row![].spacing(8).align_y(Alignment::End);
+        for (lbl, pct, bright) in bars {
+            chart_row = chart_row.push(vertical_bar(lbl, pct, bright));
         }
 
-        let mut filter_seg = row![].spacing(2);
+        let big_figure = if mem_mb > 0.1 {
+            format!("{mem_mb:.1} MB")
+        } else if self.status.is_some() {
+            format!("{fps} fps")
+        } else {
+            "0.0 MB".to_string()
+        };
+
+        let badge_text = if self.status.is_none() {
+            "Stopped"
+        } else if self.status.as_ref().is_some_and(|s| s.paused) {
+            "Paused"
+        } else if self.config.performance.hardware_decode {
+            "VA-API"
+        } else {
+            "Live"
+        };
+
+        container(
+            column![
+                row![
+                    text("Engine Metrics").size(15).color(theme::TEXT_PRIMARY),
+                    Space::with_width(Length::Fill),
+                    text("PSS · Live").size(11).color(theme::TEXT_MUTED),
+                ]
+                .align_y(Alignment::Center),
+                Space::with_height(8),
+                chart_row,
+                Space::with_height(10),
+                row![
+                    text(big_figure).size(22).color(theme::TEXT_PRIMARY),
+                    Space::with_width(Length::Fill),
+                    container(text(badge_text).size(11).color(theme::ACCENT_DARK))
+                        .padding([4, 10])
+                        .style(theme::white_pill_badge),
+                ]
+                .align_y(Alignment::Center),
+            ]
+            .spacing(4),
+        )
+        .padding(16)
+        .width(Length::Fill)
+        .style(theme::card_style)
+        .into()
+    }
+
+    /// Right rail top stack (mirrors "Type of tokens in my portfolio" list with action pills)
+    fn view_quick_shaders_rail(&self) -> Element<'_, Message> {
+        let active_wp = self.active_source();
+        let mut stack = column![
+            row![
+                text("Built-in Shaders").size(15).color(theme::TEXT_PRIMARY),
+                Space::with_width(Length::Fill),
+                button(text("All →").size(11))
+                    .padding([3, 8])
+                    .style(theme::ghost_button)
+                    .on_press(Message::SelectTab(NavTab::Shaders)),
+            ]
+            .align_y(Alignment::Center),
+        ]
+        .spacing(10);
+
+        for info in builtin_shaders() {
+            let is_active = matches!(
+                active_wp,
+                WallpaperSource::BuiltinShader { shader } if *shader == info.shader
+            );
+
+            let mini_thumb: Element<'_, Message> =
+                if let Some(handle) = self.shader_thumbs.get(&info.shader) {
+                    container(
+                        img_widget(handle.clone())
+                            .width(Length::Fill)
+                            .height(Length::Fill)
+                            .content_fit(ContentFit::Cover),
+                    )
+                    .width(46)
+                    .height(34)
+                    .style(theme::thumb_frame_style)
+                    .clip(true)
+                    .into()
+                } else {
+                    Space::with_width(46).into()
+                };
+
+            let action_btn = if is_active {
+                button(text("Active").size(11))
+                    .padding([6, 12])
+                    .style(theme::primary_button)
+                    .on_press(Message::ApplyShader(info.shader))
+            } else {
+                button(text("Apply").size(11))
+                    .padding([6, 12])
+                    .style(theme::tonal_button)
+                    .on_press(Message::ApplyShader(info.shader))
+            };
+
+            let item_card = container(
+                row![
+                    mini_thumb,
+                    column![
+                        text(info.name).size(13).color(theme::TEXT_PRIMARY),
+                        text("WGSL · GPU").size(11).color(theme::TEXT_MUTED),
+                    ]
+                    .spacing(1)
+                    .width(Length::Fill),
+                    action_btn,
+                ]
+                .spacing(10)
+                .align_y(Alignment::Center),
+            )
+            .padding([10, 12])
+            .width(Length::Fill)
+            .style(theme::card_style);
+
+            stack = stack.push(item_card);
+        }
+
+        stack.into()
+    }
+
+    /// Right rail bottom detail card (mirrors "Monero Xmr [Transfer][Trade]")
+    fn view_engine_detail_card(&self) -> Element<'_, Message> {
+        let monitors = self
+            .status
+            .as_ref()
+            .map(|s| s.monitors.join(", "))
+            .unwrap_or_else(|| "Primary".to_string());
+        let rules = self.active_pause_rules_count();
+        let audio = if self.config.audio.muted {
+            "Muted".to_string()
+        } else {
+            format!("{}%", (self.config.audio.volume * 100.0).round() as u32)
+        };
+
+        let left_btn = if self.status.is_some() {
+            button(
+                text("Stop")
+                    .size(12)
+                    .width(Length::Fill)
+                    .align_x(iced::alignment::Horizontal::Center),
+            )
+            .width(Length::FillPortion(1))
+            .padding([9, 10])
+            .style(theme::tonal_button)
+            .on_press(Message::StopDaemon)
+        } else {
+            button(
+                text("Start")
+                    .size(12)
+                    .width(Length::Fill)
+                    .align_x(iced::alignment::Horizontal::Center),
+            )
+            .width(Length::FillPortion(1))
+            .padding([9, 10])
+            .style(theme::tonal_button)
+            .on_press(Message::StartDaemon)
+        };
+
+        let right_btn = button(
+            text("Sync GNOME")
+                .size(12)
+                .width(Length::Fill)
+                .align_x(iced::alignment::Horizontal::Center),
+        )
+        .width(Length::FillPortion(1))
+        .padding([9, 10])
+        .style(theme::primary_button)
+        .on_press(Message::SyncGnomeBackdropNow);
+
+        container(
+            column![
+                text("Engine Control").size(15).color(theme::TEXT_PRIMARY),
+                text(
+                    self.status
+                        .as_ref()
+                        .map(|s| s.backend.as_str())
+                        .unwrap_or("GNOME Wayland")
+                )
+                .size(11)
+                .color(theme::TEXT_MUTED),
+                Space::with_height(8),
+                spec_row("Display", monitors),
+                spec_row("Frame Cap", format!("{} fps", self.config.performance.fps_cap)),
+                spec_row("Audio", audio),
+                spec_row("Auto-Pause", format!("{rules}/5 rules")),
+                Space::with_height(10),
+                row![left_btn, right_btn].spacing(8),
+            ]
+            .spacing(6),
+        )
+        .padding(16)
+        .width(Length::Fill)
+        .style(theme::card_style)
+        .into()
+    }
+
+    fn view_collection_panel(&self, compact_overview: bool) -> Element<'_, Message> {
+        let mut filter_tabs = row![].spacing(4);
         for f in MediaFilter::ALL {
-            filter_seg = filter_seg.push(
+            filter_tabs = filter_tabs.push(
                 button(text(f.label()).size(12))
-                    .padding([6, 11])
-                    .style(theme::segment_button(self.media_filter == *f))
+                    .padding([6, 12])
+                    .style(theme::tab_button(self.media_filter == *f))
                     .on_press(Message::FilterChanged(*f)),
             );
         }
-        let filter_bar = container(filter_seg)
-            .padding(3)
-            .style(theme::segment_shell_style);
 
-        let toolbar = row![
-            text_input("Search collection", &self.search_query)
-                .on_input(Message::SearchChanged)
-                .padding([8, 14])
-                .style(theme::mono_input)
-                .width(Length::Fill),
-            filter_bar,
+        let header = row![
+            text("Wallpapers").size(16).color(theme::TEXT_PRIMARY),
+            Space::with_width(14),
+            filter_tabs,
+            Space::with_width(Length::Fill),
+            button(text("Import folder").size(11))
+                .padding([6, 12])
+                .style(theme::tonal_button)
+                .on_press(Message::ImportFolder),
         ]
-        .spacing(12)
         .align_y(Alignment::Center);
 
         let query = self.search_query.trim().to_ascii_lowercase();
@@ -1472,29 +1550,71 @@ impl LumeUi {
             })
             .collect();
 
-        let grid = if filtered.is_empty() {
+        let body: Element<'_, Message> = if self.library_items.is_empty() {
             container(
-                text("No imported wallpapers match your search")
+                column![
+                    text("No wallpapers imported yet")
+                        .size(15)
+                        .color(theme::TEXT_PRIMARY),
+                    text("Import MP4, WebM, MKV, GIF, PNG, JPG, or WGSL files — nothing is auto-scanned")
+                        .size(12)
+                        .color(theme::TEXT_MUTED),
+                    Space::with_height(8),
+                    row![
+                        button(text("+ Import files").size(12))
+                            .padding([9, 18])
+                            .style(theme::primary_button)
+                            .on_press(Message::ImportFiles),
+                        button(text("Import folder").size(12))
+                            .padding([9, 16])
+                            .style(theme::tonal_button)
+                            .on_press(Message::ImportFolder),
+                    ]
+                    .spacing(10),
+                ]
+                .spacing(4)
+                .align_x(Alignment::Center),
+            )
+            .padding(Padding::from([28, 20]))
+            .width(Length::Fill)
+            .align_x(iced::alignment::Horizontal::Center)
+            .style(theme::dropzone_style)
+            .into()
+        } else if filtered.is_empty() {
+            container(
+                text("No wallpapers match your current filter")
                     .size(13)
                     .color(theme::TEXT_MUTED),
             )
-            .padding(28)
+            .padding(24)
             .width(Length::Fill)
             .align_x(iced::alignment::Horizontal::Center)
-            .style(theme::card_style)
             .into()
         } else {
-            self.view_wallpaper_grid(&filtered)
+            let slice: Vec<&LibraryItem> = if compact_overview {
+                filtered.into_iter().take(6).collect()
+            } else {
+                filtered
+            };
+            self.view_wallpaper_grid(&slice, if compact_overview { 2 } else { 3 })
         };
 
-        column![header, toolbar, grid].spacing(16).into()
+        container(column![header, body].spacing(14))
+            .padding(16)
+            .width(Length::Fill)
+            .style(theme::card_style)
+            .into()
     }
 
-    fn view_wallpaper_grid(&self, items: &[&LibraryItem]) -> Element<'_, Message> {
+    fn view_wallpapers(&self) -> Element<'_, Message> {
+        self.view_collection_panel(false)
+    }
+
+    fn view_wallpaper_grid(&self, items: &[&LibraryItem], cols: usize) -> Element<'_, Message> {
         let active_wp = self.active_source();
         let mut rows_col = column![].spacing(12);
 
-        for chunk in items.chunks(3) {
+        for chunk in items.chunks(cols) {
             let mut r = row![].spacing(12);
             for item in chunk {
                 let is_active = *active_wp == item.source;
@@ -1503,7 +1623,7 @@ impl LumeUi {
                 } else {
                     format!("{} · {}", item.ext, item.size_label)
                 };
-                let title = truncate_label(&strip_extension(&item.name), 20);
+                let title = truncate_label(&strip_extension(&item.name), 22);
                 let thumb = self.preview_for_source(&item.source);
 
                 let thumb_view: Element<'_, Message> = if let Some(handle) = thumb {
@@ -1514,14 +1634,14 @@ impl LumeUi {
                             .content_fit(ContentFit::Cover),
                     )
                     .width(Length::Fill)
-                    .height(126)
+                    .height(124)
                     .style(theme::thumb_frame_style)
                     .clip(true)
                     .into()
                 } else {
                     container(text(item.ext.clone()).size(11).color(theme::TEXT_MUTED))
                         .width(Length::Fill)
-                        .height(126)
+                        .height(124)
                         .align_x(iced::alignment::Horizontal::Center)
                         .align_y(iced::alignment::Vertical::Center)
                         .style(theme::thumb_frame_style)
@@ -1579,7 +1699,7 @@ impl LumeUi {
 
                 r = r.push(tile);
             }
-            for _ in chunk.len()..3 {
+            for _ in chunk.len()..cols {
                 r = r.push(Space::with_width(Length::FillPortion(1)));
             }
             rows_col = rows_col.push(r);
@@ -1589,25 +1709,22 @@ impl LumeUi {
     }
 
     fn view_shaders(&self) -> Element<'_, Message> {
-        let header = row![
-            column![
-                text("Shaders").size(22).color(theme::TEXT_PRIMARY),
-                text("Built-in real-time WGSL shaders running natively on wgpu")
-                    .size(12)
-                    .color(theme::TEXT_MUTED),
-            ]
-            .spacing(2),
-            Space::with_width(Length::Fill),
-            button(text("Load custom .wgsl").size(12))
-                .padding([8, 16])
-                .style(theme::primary_button)
-                .on_press(Message::BrowseCustomShader),
-        ]
-        .align_y(Alignment::Center);
-
         let active_wp = self.active_source();
+        let mut list = column![
+            row![
+                text("Real-time WGSL shaders running on wgpu")
+                    .size(13)
+                    .color(theme::TEXT_SECONDARY),
+                Space::with_width(Length::Fill),
+                button(text("Load custom .wgsl").size(12))
+                    .padding([8, 16])
+                    .style(theme::tonal_button)
+                    .on_press(Message::BrowseCustomShader),
+            ]
+            .align_y(Alignment::Center),
+        ]
+        .spacing(12);
 
-        let mut list = column![].spacing(12);
         for info in builtin_shaders() {
             let is_active = matches!(
                 active_wp,
@@ -1622,13 +1739,13 @@ impl LumeUi {
                             .height(Length::Fill)
                             .content_fit(ContentFit::Cover),
                     )
-                    .width(240)
-                    .height(135)
+                    .width(220)
+                    .height(124)
                     .style(theme::thumb_frame_style)
                     .clip(true)
                     .into()
                 } else {
-                    Space::with_width(240).into()
+                    Space::with_width(220).into()
                 };
 
             let card_body = row![
@@ -1637,13 +1754,15 @@ impl LumeUi {
                     row![
                         text(info.name).size(16).color(theme::TEXT_PRIMARY),
                         Space::with_width(Length::Fill),
-                        text(if is_active { "Active" } else { "WGSL" })
-                            .size(11)
-                            .color(if is_active {
-                                theme::TEXT_PRIMARY
-                            } else {
-                                theme::TEXT_MUTED
-                            }),
+                        if is_active {
+                            container(text("Active").size(10).color(theme::ACCENT_DARK))
+                                .padding([3, 9])
+                                .style(theme::white_pill_badge)
+                        } else {
+                            container(text("WGSL").size(10).color(theme::TEXT_SECONDARY))
+                                .padding([3, 9])
+                                .style(theme::subtle_pill_badge)
+                        },
                     ]
                     .align_y(Alignment::Center),
                     text(info.description)
@@ -1657,13 +1776,13 @@ impl LumeUi {
                         Space::with_width(Length::Fill),
                         button(text("+ Queue").size(12))
                             .padding([6, 12])
-                            .style(theme::secondary_button)
+                            .style(theme::tonal_button)
                             .on_press(Message::AddShaderToPlaylist(info.shader)),
                     ]
                     .align_y(Alignment::Center),
                 ]
                 .spacing(6)
-                .height(135)
+                .height(124)
                 .width(Length::Fill),
             ]
             .spacing(16)
@@ -1672,56 +1791,27 @@ impl LumeUi {
             list = list.push(
                 button(card_body)
                     .width(Length::Fill)
-                    .padding(12)
+                    .padding(14)
                     .style(theme::tile_button(is_active))
                     .on_press(Message::ApplyShader(info.shader)),
             );
         }
 
-        column![header, list].spacing(16).into()
+        list.into()
     }
 
     fn view_playlist(&self) -> Element<'_, Message> {
-        let header = row![
-            column![
-                text("Playlist").size(22).color(theme::TEXT_PRIMARY),
-                text(format!("{} queued item(s)", self.config.playlist.items.len()))
-                    .size(12)
-                    .color(theme::TEXT_MUTED),
-            ]
-            .spacing(2),
-            Space::with_width(Length::Fill),
-            button(text("Clear").size(12))
-                .padding([8, 12])
-                .style(theme::ghost_button)
-                .on_press(Message::PlaylistClear),
-            button(text("Previous").size(12))
-                .padding([8, 12])
-                .style(theme::secondary_button)
-                .on_press(Message::PlaylistPrev),
-            button(text("Next").size(12))
-                .padding([8, 16])
-                .style(theme::primary_button)
-                .on_press(Message::PlaylistNext),
-        ]
-        .spacing(8)
-        .align_y(Alignment::Center);
-
-        let intervals = [5u64, 15, 30, 60];
-        let mut interval_seg = row![].spacing(2);
-        for mins in intervals {
-            interval_seg = interval_seg.push(
+        let mut interval_tabs = row![].spacing(4);
+        for mins in [5u64, 15, 30, 60] {
+            interval_tabs = interval_tabs.push(
                 button(text(format!("{mins}m")).size(12))
-                    .padding([5, 11])
-                    .style(theme::segment_button(
+                    .padding([6, 12])
+                    .style(theme::tab_button(
                         self.config.playlist.interval_minutes == mins,
                     ))
                     .on_press(Message::SetPlaylistInterval(mins)),
             );
         }
-        let interval_bar = container(interval_seg)
-            .padding(3)
-            .style(theme::segment_shell_style);
 
         let controls = container(
             row![
@@ -1729,16 +1819,28 @@ impl LumeUi {
                     .label("Auto-rotate")
                     .style(theme::mono_toggler)
                     .on_toggle(Message::TogglePlaylist),
-                Space::with_width(24),
+                Space::with_width(20),
                 toggler(self.config.playlist.shuffle)
                     .label("Shuffle")
                     .style(theme::mono_toggler)
                     .on_toggle(Message::ToggleShuffle),
                 Space::with_width(Length::Fill),
-                text("Interval").size(12).color(theme::TEXT_SECONDARY),
-                interval_bar,
+                interval_tabs,
+                Space::with_width(12),
+                button(text("Prev").size(12))
+                    .padding([7, 12])
+                    .style(theme::tonal_button)
+                    .on_press(Message::PlaylistPrev),
+                button(text("Next").size(12))
+                    .padding([7, 14])
+                    .style(theme::primary_button)
+                    .on_press(Message::PlaylistNext),
+                button(text("Clear").size(12))
+                    .padding([7, 10])
+                    .style(theme::ghost_button)
+                    .on_press(Message::PlaylistClear),
             ]
-            .spacing(10)
+            .spacing(8)
             .align_y(Alignment::Center),
         )
         .padding(16)
@@ -1769,116 +1871,106 @@ impl LumeUi {
                             text(clean_source_title(item))
                                 .size(13)
                                 .color(theme::TEXT_PRIMARY),
-                            text(source_kind_label(item))
-                                .size(11)
-                                .color(theme::TEXT_MUTED),
+                            container(
+                                text(source_kind_label(item))
+                                    .size(10)
+                                    .color(theme::TEXT_SECONDARY)
+                            )
+                            .padding([2, 8])
+                            .style(theme::subtle_pill_badge),
                             Space::with_width(Length::Fill),
                             button(text("Play").size(12))
-                                .padding([5, 12])
-                                .style(theme::secondary_button)
+                                .padding([6, 12])
+                                .style(theme::tonal_button)
                                 .on_press(Message::ApplySource(item.clone())),
                             button(text("Remove").size(12))
-                                .padding([5, 10])
+                                .padding([6, 10])
                                 .style(theme::ghost_button)
                                 .on_press(Message::PlaylistRemoveAt(idx)),
                         ]
                         .spacing(12)
                         .align_y(Alignment::Center),
                     )
-                    .padding([10, 14])
+                    .padding([12, 16])
                     .width(Length::Fill)
                     .style(theme::card_style),
                 );
             }
         }
 
-        column![header, controls, list].spacing(16).into()
+        column![controls, list].spacing(14).into()
     }
 
     fn view_settings(&self) -> Element<'_, Message> {
-        let header = text("Settings").size(22).color(theme::TEXT_PRIMARY);
-
-        let mut fps_seg = row![].spacing(2);
+        let mut fps_tabs = row![].spacing(4);
         for fps in [24u32, 30, 60] {
-            fps_seg = fps_seg.push(
-                button(text(format!("{fps}")).size(12))
-                    .padding([5, 11])
-                    .style(theme::segment_button(self.config.performance.fps_cap == fps))
+            fps_tabs = fps_tabs.push(
+                button(text(format!("{fps} fps")).size(12))
+                    .padding([6, 12])
+                    .style(theme::tab_button(self.config.performance.fps_cap == fps))
                     .on_press(Message::SetFps(fps)),
             );
         }
-        let fps_bar = container(fps_seg)
-            .padding(3)
-            .style(theme::segment_shell_style);
 
-        let mut scale_seg = row![].spacing(2);
+        let mut scale_tabs = row![].spacing(4);
         for mode in ScaleMode::ALL {
-            scale_seg = scale_seg.push(
+            scale_tabs = scale_tabs.push(
                 button(text(mode.label()).size(12))
-                    .padding([5, 12])
-                    .style(theme::segment_button(
+                    .padding([6, 12])
+                    .style(theme::tab_button(
                         self.config.performance.scale_mode == *mode,
                     ))
                     .on_press(Message::SetScale(*mode)),
             );
         }
-        let scale_bar = container(scale_seg)
-            .padding(3)
-            .style(theme::segment_shell_style);
 
-        let mut monitor_seg = row![
+        let mut monitor_tabs = row![
             button(text("All").size(12))
-                .padding([5, 11])
-                .style(theme::segment_button(self.target_monitor.is_none()))
+                .padding([6, 12])
+                .style(theme::tab_button(self.target_monitor.is_none()))
                 .on_press(Message::SelectMonitor(None))
         ]
-        .spacing(2);
+        .spacing(4);
         if let Some(ref st) = self.status {
             for mon in &st.monitors {
                 let selected = self.target_monitor.as_deref() == Some(mon.as_str());
-                monitor_seg = monitor_seg.push(
+                monitor_tabs = monitor_tabs.push(
                     button(text(mon).size(12))
-                        .padding([5, 11])
-                        .style(theme::segment_button(selected))
+                        .padding([6, 12])
+                        .style(theme::tab_button(selected))
                         .on_press(Message::SelectMonitor(Some(mon.clone()))),
                 );
             }
         }
-        let monitor_bar = container(monitor_seg)
-            .padding(3)
-            .style(theme::segment_shell_style);
 
         let rendering_card = container(
             column![
-                text("Rendering & display")
+                text("Rendering & Display")
                     .size(15)
                     .color(theme::TEXT_PRIMARY),
                 row![
                     text("Target monitor").size(13).color(theme::TEXT_SECONDARY),
                     Space::with_width(Length::Fill),
-                    monitor_bar,
+                    monitor_tabs,
                 ]
                 .align_y(Alignment::Center),
-                horizontal_rule(1),
                 row![
                     text(format!("Frame rate cap · {} fps", self.config.performance.fps_cap))
                         .size(13)
                         .color(theme::TEXT_SECONDARY),
                     Space::with_width(Length::Fill),
-                    fps_bar,
+                    fps_tabs,
                 ]
                 .align_y(Alignment::Center),
                 slider(15..=60, self.config.performance.fps_cap, Message::SetFps)
                     .style(theme::mono_slider)
                     .width(Length::Fill),
-                horizontal_rule(1),
                 row![
                     text("Scale mode").size(13).color(theme::TEXT_SECONDARY),
                     Space::with_width(Length::Fill),
-                    scale_bar,
+                    scale_tabs,
                 ]
                 .align_y(Alignment::Center),
-                horizontal_rule(1),
                 row![
                     text(format!(
                         "Fade transition · {} ms",
@@ -1897,7 +1989,6 @@ impl LumeUi {
                     .width(Length::Fill),
                 ]
                 .align_y(Alignment::Center),
-                horizontal_rule(1),
                 setting_toggle_row(
                     "Hardware video decode",
                     "Prefer VA-API / NVDEC to keep laptop CPU usage low",
@@ -1949,7 +2040,7 @@ impl LumeUi {
 
         let pause_card = container(
             column![
-                text("Smart auto-pause").size(15).color(theme::TEXT_PRIMARY),
+                text("Smart Auto-Pause").size(15).color(theme::TEXT_PRIMARY),
                 setting_toggle_row(
                     "Fullscreen app",
                     "Pause rendering while a game or video is fullscreen",
@@ -1989,21 +2080,23 @@ impl LumeUi {
 
         let desktop_card = container(
             column![
-                text("Desktop integration").size(15).color(theme::TEXT_PRIMARY),
+                text("Desktop Integration")
+                    .size(15)
+                    .color(theme::TEXT_PRIMARY),
                 setting_toggle_row(
                     "Match GNOME Overview & Lock Screen",
-                    "Sync a still frame of your active wallpaper into GNOME settings (fixes Overview & Blur My Shell backdrop)",
+                    "Sync a still frame while engine runs; restores your original wallpaper on Stop",
                     self.config.sync_system_wallpaper,
                     Message::ToggleSyncSystemWallpaper,
                 ),
                 row![
-                    text("Force refresh GNOME backdrop now")
+                    text("Refresh GNOME backdrop manually")
                         .size(12)
                         .color(theme::TEXT_MUTED),
                     Space::with_width(Length::Fill),
                     button(text("Sync backdrop").size(12))
-                        .padding([6, 12])
-                        .style(theme::secondary_button)
+                        .padding([7, 14])
+                        .style(theme::tonal_button)
                         .on_press(Message::SyncGnomeBackdropNow),
                 ]
                 .align_y(Alignment::Center),
@@ -2016,7 +2109,7 @@ impl LumeUi {
 
         let update_status_text = match &self.update_state {
             UpdateState::Idle => format!(
-                "Current version v{CURRENT_VERSION} · {}",
+                "Version v{CURRENT_VERSION} · {}",
                 self.install_kind.label()
             ),
             UpdateState::Checking => "Checking GitHub Releases...".to_string(),
@@ -2075,8 +2168,8 @@ impl LumeUi {
             _ => {
                 update_actions = update_actions.push(
                     button(text("Check for updates").size(12))
-                        .padding([7, 12])
-                        .style(theme::secondary_button)
+                        .padding([7, 14])
+                        .style(theme::tonal_button)
                         .on_press(Message::CheckUpdates),
                 );
             }
@@ -2093,71 +2186,56 @@ impl LumeUi {
         .width(Length::Fill)
         .style(theme::card_style);
 
-        column![
-            header,
-            rendering_card,
-            audio_card,
-            pause_card,
-            desktop_card,
-            updates_card
-        ]
-        .spacing(14)
-        .into()
+        column![rendering_card, audio_card, pause_card, desktop_card, updates_card]
+            .spacing(14)
+            .into()
     }
 }
 
-fn kpi_card<'a>(label: &'a str, value: String, subtitle: String) -> Element<'a, Message> {
-    container(
-        column![
-            text(label).size(11).color(theme::TEXT_MUTED),
-            Space::with_height(4),
-            text(value).size(20).color(theme::TEXT_PRIMARY),
-            text(subtitle).size(11).color(theme::TEXT_SECONDARY),
-        ]
-        .spacing(2),
-    )
-    .padding(14)
+fn vertical_bar<'a>(label: &'a str, pct: u16, highlight: bool) -> Element<'a, Message> {
+    let clamped = pct.clamp(10, 100);
+    let empty = 100u16.saturating_sub(clamped);
+
+    let bar_body = column![
+        container(Space::new(Length::Fill, 4))
+            .width(Length::Fill)
+            .height(4)
+            .style(theme::bar_fill_style(if highlight { 0.96 } else { 0.36 })),
+        container(Space::new(Length::Fill, Length::Fill))
+            .width(Length::Fill)
+            .height(Length::Fill)
+            .style(theme::bar_fill_style(if highlight { 0.42 } else { 0.22 })),
+    ];
+
+    let mut stack = column![].height(82).width(Length::Fill);
+    if empty > 0 {
+        stack = stack.push(Space::with_height(Length::FillPortion(empty)));
+    }
+    stack = stack.push(
+        container(bar_body)
+            .width(Length::Fill)
+            .height(Length::FillPortion(clamped))
+            .style(theme::bar_track_style)
+            .clip(true),
+    );
+
+    column![
+        stack,
+        text(label).size(10).color(theme::TEXT_MUTED),
+    ]
+    .spacing(6)
+    .align_x(Alignment::Center)
     .width(Length::FillPortion(1))
-    .style(theme::stat_card_style)
     .into()
 }
 
-fn metric_bar_row<'a>(
-    label: &'a str,
-    count: u32,
-    total: u32,
-    shade: f32,
-) -> Element<'a, Message> {
-    let pct = ((count as f32 / total.max(1) as f32) * 100.0).round() as u16;
-    let filled = pct.clamp(if count > 0 { 6 } else { 0 }, 100);
-    let empty = 100u16.saturating_sub(filled);
-
-    let mut bar = row![].height(6).width(Length::Fill);
-    if filled > 0 {
-        bar = bar.push(
-            container(Space::new(Length::Fill, Length::Fill))
-                .width(Length::FillPortion(filled))
-                .height(6)
-                .style(theme::bar_fill_style(shade)),
-        );
-    }
-    if empty > 0 {
-        bar = bar.push(Space::with_width(Length::FillPortion(empty)));
-    }
-
-    column![
-        row![
-            text(label).size(11).color(theme::TEXT_SECONDARY),
-            Space::with_width(Length::Fill),
-            text(count.to_string()).size(11).color(theme::TEXT_PRIMARY),
-        ]
-        .align_y(Alignment::Center),
-        container(bar)
-            .width(Length::Fill)
-            .height(6)
-            .style(theme::bar_track_style),
+fn spec_row<'a>(label: &'a str, value: String) -> Element<'a, Message> {
+    row![
+        text(label).size(12).color(theme::TEXT_MUTED),
+        Space::with_width(Length::Fill),
+        text(value).size(12).color(theme::TEXT_PRIMARY),
     ]
-    .spacing(4)
+    .align_y(Alignment::Center)
     .into()
 }
 
