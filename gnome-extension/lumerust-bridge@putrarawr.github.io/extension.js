@@ -435,6 +435,9 @@ export default class LumeRustBridgeExtension extends Extension {
             try {
                 Main.layoutManager._updateBackgrounds();
                 Main.overview?._overview?._controls?._workspacesDisplay?._updateWorkspacesViews?.();
+                if (Main.extensionManager?._enabledExtensions?.includes('blur-my-shell@aunetx')) {
+                    Main.layoutManager.emit('monitors-changed');
+                }
             } catch (_e) {
                 // Shell might be shutting down
             }

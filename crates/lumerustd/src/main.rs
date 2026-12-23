@@ -413,6 +413,21 @@ async fn run_ipc_server(shared: Arc<RwLock<SharedState>>, proxy: EventLoopProxy<
     }
 }
 
+fn current_process_rss_mb() -> f32 {
+    let Ok(status) = std::fs::read_to_string("/proc/self/status") else {
+        return 0.0;
+    };
+    for line in status.lines() {
+        if let Some(rest) = line.strip_prefix("VmRSS:")
+            && let Some(kb_str) = rest.split_whitespace().next()
+            && let Ok(kb) = kb_str.parse::<f32>()
+        {
+            return (kb / 1024.0 * 10.0).round() / 10.0;
+        }
+    }
+    0.0
+}
+
 fn handle_ipc_request(
     request: IpcRequest,
     shared: &Arc<RwLock<SharedState>>,
@@ -441,6 +456,7 @@ fn handle_ipc_request(
                     volume: guard.config.audio.volume,
                     playlist_enabled: guard.playlist.is_enabled(),
                     playlist_len: guard.playlist.len(),
+                    memory_mb: current_process_rss_mb(),
                 },
             }
         }

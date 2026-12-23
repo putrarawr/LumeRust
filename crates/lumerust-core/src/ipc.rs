@@ -69,6 +69,8 @@ pub struct DaemonStatus {
     pub volume: f32,
     pub playlist_enabled: bool,
     pub playlist_len: usize,
+    #[serde(default)]
+    pub memory_mb: f32,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

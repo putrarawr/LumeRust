@@ -1,36 +1,37 @@
 use iced::widget::{button, container, scrollable, slider, text_input, toggler};
 use iced::{Background, Border, Color, Theme};
 
-// Strict nested radius system (outer 12px, nested media/controls 8px, micro pills 6px)
+// Strict nested radius system (outer bento 12px, nested frames/controls 8px, micro pills 6px)
 pub const RADIUS: f32 = 12.0;
 pub const RADIUS_INNER: f32 = 8.0;
 pub const RADIUS_SM: f32 = 6.0;
 
-// Quiet Graphite / Obsidian Monochrome Ramp
-pub const BG_CANVAS: Color = Color::from_rgb(0.035, 0.035, 0.043); // #09090B
-pub const BG_SIDEBAR: Color = Color::from_rgb(0.055, 0.055, 0.067); // #0E0E11
-pub const BG_CARD: Color = Color::from_rgb(0.075, 0.075, 0.090); // #131317
-pub const BG_ELEVATED: Color = Color::from_rgb(0.102, 0.102, 0.125); // #1A1A20
+// Dark Monochrome Bento Admin Palette (Obsidian / Graphite / Slate / Chalk White)
+pub const BG_CANVAS: Color = Color::from_rgb(0.031, 0.031, 0.039); // #08080A
+pub const BG_SIDEBAR: Color = Color::from_rgb(0.047, 0.047, 0.059); // #0C0C0F
+pub const BG_CARD: Color = Color::from_rgb(0.067, 0.067, 0.082); // #111115
+pub const BG_ELEVATED: Color = Color::from_rgb(0.098, 0.098, 0.122); // #19191F
 pub const BG_HOVER: Color = Color::from_rgb(0.133, 0.133, 0.165); // #22222A
-pub const BG_ACTIVE_SEG: Color = Color::from_rgb(0.137, 0.137, 0.169); // #23232B
+pub const BG_ACTIVE_SEG: Color = Color::from_rgb(0.141, 0.141, 0.176); // #24242D
+pub const BG_BAR_TRACK: Color = Color::from_rgb(0.106, 0.106, 0.133); // #1B1B22
 
-pub const BORDER_SUBTLE: Color = Color::from_rgba(1.0, 1.0, 1.0, 0.07);
-pub const BORDER_HOVER: Color = Color::from_rgba(1.0, 1.0, 1.0, 0.16);
+pub const BORDER_SUBTLE: Color = Color::from_rgba(1.0, 1.0, 1.0, 0.065);
+pub const BORDER_HOVER: Color = Color::from_rgba(1.0, 1.0, 1.0, 0.15);
 pub const BORDER_ACTIVE: Color = Color::from_rgb(0.957, 0.957, 0.965); // #F4F4F6
 
 pub const TEXT_PRIMARY: Color = Color::from_rgb(0.949, 0.949, 0.961); // #F2F2F5
-pub const TEXT_SECONDARY: Color = Color::from_rgb(0.557, 0.557, 0.604); // #8E8E9A
-pub const TEXT_MUTED: Color = Color::from_rgb(0.349, 0.349, 0.396); // #595965
+pub const TEXT_SECONDARY: Color = Color::from_rgb(0.569, 0.569, 0.620); // #91919E
+pub const TEXT_MUTED: Color = Color::from_rgb(0.357, 0.357, 0.408); // #5B5B68
 
 pub const ACCENT_WHITE: Color = Color::from_rgb(0.949, 0.949, 0.961); // #F2F2F5
-pub const ACCENT_DARK_TEXT: Color = Color::from_rgb(0.035, 0.035, 0.043); // #09090B
+pub const ACCENT_DARK_TEXT: Color = Color::from_rgb(0.031, 0.031, 0.039); // #08080A
 
-pub const STATUS_LIVE: Color = Color::from_rgb(0.90, 0.90, 0.93);
-pub const STATUS_OFF: Color = Color::from_rgb(0.349, 0.349, 0.396);
+pub const STATUS_LIVE: Color = Color::from_rgb(0.92, 0.92, 0.95);
+pub const STATUS_OFF: Color = Color::from_rgb(0.357, 0.357, 0.408);
 
 pub fn monochrome_theme() -> Theme {
     Theme::custom(
-        "LumeRust Monochrome".to_string(),
+        "LumeRust Monochrome Dashboard".to_string(),
         iced::theme::Palette {
             background: BG_CANVAS,
             text: TEXT_PRIMARY,
@@ -58,6 +59,30 @@ pub fn card_style(_theme: &Theme) -> container::Style {
         background: Some(Background::Color(BG_CARD)),
         border: Border {
             color: BORDER_SUBTLE,
+            width: 1.0,
+            radius: RADIUS.into(),
+        },
+        ..Default::default()
+    }
+}
+
+pub fn stat_card_style(_theme: &Theme) -> container::Style {
+    container::Style {
+        background: Some(Background::Color(BG_CARD)),
+        border: Border {
+            color: BORDER_SUBTLE,
+            width: 1.0,
+            radius: RADIUS.into(),
+        },
+        ..Default::default()
+    }
+}
+
+pub fn dropzone_style(_theme: &Theme) -> container::Style {
+    container::Style {
+        background: Some(Background::Color(BG_SIDEBAR)),
+        border: Border {
+            color: BORDER_HOVER,
             width: 1.0,
             radius: RADIUS.into(),
         },
@@ -113,7 +138,31 @@ pub fn segment_shell_style(_theme: &Theme) -> container::Style {
     }
 }
 
-/// Primary CTA — strictly reserved for ONE main action per view.
+pub fn bar_track_style(_theme: &Theme) -> container::Style {
+    container::Style {
+        background: Some(Background::Color(BG_BAR_TRACK)),
+        border: Border {
+            color: Color::TRANSPARENT,
+            width: 0.0,
+            radius: 4.0.into(),
+        },
+        ..Default::default()
+    }
+}
+
+pub fn bar_fill_style(shade: f32) -> impl Fn(&Theme) -> container::Style {
+    move |_theme| container::Style {
+        background: Some(Background::Color(Color::from_rgb(shade, shade, shade + 0.015))),
+        border: Border {
+            color: Color::TRANSPARENT,
+            width: 0.0,
+            radius: 4.0.into(),
+        },
+        ..Default::default()
+    }
+}
+
+/// Primary CTA — strictly reserved for ONE primary action per view.
 pub fn primary_button(_theme: &Theme, status: button::Status) -> button::Style {
     let bg = match status {
         button::Status::Hovered => Color::WHITE,
@@ -138,7 +187,6 @@ pub fn primary_button(_theme: &Theme, status: button::Status) -> button::Style {
     }
 }
 
-/// Quiet chrome button (secondary / ghost actions).
 pub fn secondary_button(_theme: &Theme, status: button::Status) -> button::Style {
     let (bg, border_col) = match status {
         button::Status::Hovered => (BG_HOVER, BORDER_HOVER),
@@ -181,7 +229,6 @@ pub fn ghost_button(_theme: &Theme, status: button::Status) -> button::Style {
     }
 }
 
-/// Compact square '+' action inside a wallpaper tile.
 pub fn icon_button(_theme: &Theme, status: button::Status) -> button::Style {
     let (bg, border_col, text_col) = match status {
         button::Status::Hovered => (BG_HOVER, BORDER_HOVER, TEXT_PRIMARY),
@@ -200,7 +247,6 @@ pub fn icon_button(_theme: &Theme, status: button::Status) -> button::Style {
     }
 }
 
-/// Clickable contact-sheet wallpaper tile (12px radius, hairline hover, crisp 1.5px active frame).
 pub fn tile_button(active: bool) -> impl Fn(&Theme, button::Status) -> button::Style {
     move |_theme, status| {
         let (bg, border_col, border_w) = if active {
@@ -230,7 +276,6 @@ pub fn tile_button(active: bool) -> impl Fn(&Theme, button::Status) -> button::S
     }
 }
 
-/// Quiet segmented control button (no blinding pure-white pills).
 pub fn segment_button(active: bool) -> impl Fn(&Theme, button::Status) -> button::Style {
     move |_theme, status| {
         let (bg, border_col, text_col) = if active {

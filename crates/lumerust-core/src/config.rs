@@ -102,6 +102,8 @@ pub struct Config {
     pub smart_pause: SmartPauseConfig,
     pub audio: AudioConfig,
     pub playlist: PlaylistConfig,
+    /// User-imported wallpaper collection (empty by default until the user imports files)
+    pub library: Vec<WallpaperSource>,
     /// Mirror a still frame of the live wallpaper into GNOME's static wallpaper
     /// so Overview backdrops and the lock screen match.
     pub sync_system_wallpaper: bool,
@@ -118,6 +120,7 @@ impl Default for Config {
             smart_pause: SmartPauseConfig::default(),
             audio: AudioConfig::default(),
             playlist: PlaylistConfig::default(),
+            library: Vec::new(),
             sync_system_wallpaper: true,
         }
     }
