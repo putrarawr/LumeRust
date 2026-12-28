@@ -255,10 +255,10 @@ fn hash12(p: vec2<f32>) -> f32 {
 }
 
 fn liquid_field(uv: vec2<f32>, t: f32) -> f32 {
-    let p = uv * vec2<f32>(2.4, 1.8);
-    let w1 = sin(p.x * 1.9 + t * 0.32 + cos(p.y * 2.1 - t * 0.24));
-    let w2 = cos(p.y * 2.3 - t * 0.28 + sin(p.x * 1.6 + t * 0.19));
-    let caustic = sin((p.x + p.y) * 2.8 + w1 * 1.15 + w2 * 0.95);
+    let p = uv * vec2<f32>(2.1, 1.5);
+    let w1 = sin(p.x * 1.8 + t * 0.28 + cos(p.y * 2.0 - t * 0.21));
+    let w2 = cos(p.y * 2.2 - t * 0.24 + sin(p.x * 1.5 + t * 0.17));
+    let caustic = sin((p.x * 0.9 + p.y * 1.1) * 2.6 + w1 * 1.2 + w2 * 0.95);
     return 0.5 + 0.5 * caustic;
 }
 
@@ -267,30 +267,33 @@ fn fs_main(in: VsOut) -> @location(0) vec4<f32> {
     let uv = in.uv;
     let t = u.time;
 
-    // Smoked obsidian glass base
-    var base = mix(vec3<f32>(0.028, 0.028, 0.036), vec3<f32>(0.048, 0.048, 0.058), 1.0 - uv.y * 0.7);
+    // Deep velvet obsidian base (rich contrast, zero muddy grey)
+    var base = mix(vec3<f32>(0.018, 0.018, 0.024), vec3<f32>(0.036, 0.036, 0.046), 1.0 - uv.y * 0.8);
 
-    // Dual-layer optical liquid refraction
+    // Sculpted liquid glass prism ribbons
     let f1 = liquid_field(uv, t);
-    let f2 = liquid_field(uv + vec2<f32>(0.18, -0.12), t * 0.8 + 1.7);
-    let ribbon = pow(clamp(f1 * 0.62 + f2 * 0.38, 0.0, 1.0), 3.4);
+    let f2 = liquid_field(uv + vec2<f32>(0.22, -0.14), t * 0.78 + 1.9);
+    let ribbon = pow(clamp(f1 * 0.58 + f2 * 0.42, 0.0, 1.0), 4.2);
 
-    // Subtle diagonal glass refraction sweep
-    let diag = exp(-abs((uv.x * 0.72 + uv.y * 0.45) - (0.78 + sin(t * 0.18) * 0.05)) * 7.5);
+    // Crisp architectural diagonal glass reflection
+    let diag1 = exp(-abs((uv.x * 0.74 + uv.y * 0.46) - (0.82 + sin(t * 0.15) * 0.04)) * 9.5);
+    let diag2 = exp(-abs((uv.x * 0.68 + uv.y * 0.52) - (0.34 + cos(t * 0.12) * 0.03)) * 12.0);
 
-    // Cursor-reactive optical lens sheen
+    // Cursor-reactive optical lens highlight
     let aspect = vec2<f32>(u.resolution.x / max(u.resolution.y, 1.0), 1.0);
     let d_cursor = length((uv - u.cursor) * aspect);
-    let lens = exp(-d_cursor * 3.1) * 0.065;
+    let lens = exp(-d_cursor * 2.6) * 0.085;
 
-    // Combine pure monochrome specular luminance
-    let spec = (ribbon * 0.055 + diag * 0.038 + lens) * u.intensity;
+    // Top-left soft studio rim light
+    let rim_glow = exp(-length(uv - vec2<f32>(0.18, 0.08)) * 2.2) * 0.055;
+
+    let spec = (ribbon * 0.095 + diag1 * 0.070 + diag2 * 0.038 + lens + rim_glow) * u.intensity;
     var col = base + vec3<f32>(spec);
 
-    // Fine frosted glass micro-grain (eliminates 8-bit banding)
-    let grain = (hash12(in.pos.xy) - 0.5) * 0.012;
+    // Fine micro-frost dithering (zero 8-bit banding)
+    let grain = (hash12(in.pos.xy) - 0.5) * 0.009;
     col = clamp(col + vec3<f32>(grain), vec3<f32>(0.0), vec3<f32>(1.0));
 
-    return vec4<f32>(col, 0.84);
+    return vec4<f32>(col, 0.90);
 }
 "#;

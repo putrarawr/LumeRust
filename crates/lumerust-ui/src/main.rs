@@ -1537,7 +1537,7 @@ impl LumeUi {
         );
 
         let active_preset = self.config.performance.active_preset();
-        let mut preset_row = row![].spacing(4);
+        let mut preset_row = row![].spacing(3);
         for preset in PowerPreset::ALL {
             preset_row = preset_row.push(
                 button(
@@ -1552,6 +1552,10 @@ impl LumeUi {
                 .on_press(Message::ApplyPreset(*preset)),
             );
         }
+        let preset_tray = container(preset_row)
+            .padding(3)
+            .width(Length::Fill)
+            .style(theme::segmented_tray_style);
 
         let (cta_label, cta_msg) = if self.library_items.is_empty() {
             ("Import wallpaper", Message::ImportFiles)
@@ -1572,7 +1576,7 @@ impl LumeUi {
                 Space::with_height(4),
                 text(title).size(15).color(theme::TEXT_PRIMARY),
                 text(subtitle).size(11).color(theme::TEXT_SECONDARY),
-                preset_row,
+                preset_tray,
                 button(
                     text(cta_label)
                         .size(12)
@@ -1593,15 +1597,18 @@ impl LumeUi {
     }
 
     fn view_telemetry_chart_card(&self) -> Element<'_, Message> {
-        let mut metric_tabs = row![].spacing(2);
+        let mut metric_row = row![].spacing(2);
         for m in MetricKind::ALL {
-            metric_tabs = metric_tabs.push(
+            metric_row = metric_row.push(
                 button(text(m.label()).size(10))
-                    .padding([4, 8])
+                    .padding([4, 9])
                     .style(theme::tab_button(self.active_metric == *m))
                     .on_press(Message::SelectMetric(*m)),
             );
         }
+        let metric_tabs = container(metric_row)
+            .padding(3)
+            .style(theme::segmented_tray_style);
 
         let is_live = self.status.is_some();
         let (samples, max_val, big_val, pill_val) = match self.active_metric {
@@ -1837,15 +1844,18 @@ impl LumeUi {
     }
 
     fn view_collection_panel(&self, compact_overview: bool) -> Element<'_, Message> {
-        let mut filter_tabs = row![].spacing(2);
+        let mut filter_row = row![].spacing(2);
         for f in MediaFilter::ALL {
-            filter_tabs = filter_tabs.push(
+            filter_row = filter_row.push(
                 button(text(f.label()).size(11))
-                    .padding([5, 9])
+                    .padding([5, 10])
                     .style(theme::tab_button(self.media_filter == *f))
                     .on_press(Message::FilterChanged(*f)),
             );
         }
+        let filter_tabs = container(filter_row)
+            .padding(3)
+            .style(theme::segmented_tray_style);
 
         let header = row![
             text("Wallpapers").size(15).color(theme::TEXT_PRIMARY),
@@ -2233,51 +2243,61 @@ impl LumeUi {
 
     fn view_settings(&self) -> Element<'_, Message> {
         let active_preset = self.config.performance.active_preset();
-        let mut preset_tabs = row![].spacing(6);
+        let mut preset_row = row![].spacing(4);
         for p in PowerPreset::ALL {
-            preset_tabs = preset_tabs.push(
+            let is_active = active_preset == Some(*p);
+            preset_row = preset_row.push(
                 button(
                     column![
                         text(p.label()).size(12),
-                        text(p.detail()).size(10).color(if active_preset == Some(*p) {
-                            theme::TEXT_SECONDARY
+                        text(p.detail()).size(10).color(if is_active {
+                            iced::Color::from_rgba(0.035, 0.035, 0.047, 0.72)
                         } else {
                             theme::TEXT_MUTED
                         }),
                     ]
                     .spacing(1),
                 )
-                .padding([7, 14])
-                .style(theme::tab_button(active_preset == Some(*p)))
+                .padding([6, 12])
+                .style(theme::tab_button(is_active))
                 .on_press(Message::ApplyPreset(*p)),
             );
         }
+        let preset_tabs = container(preset_row)
+            .padding(3)
+            .style(theme::segmented_tray_style);
 
-        let mut res_tabs = row![].spacing(4);
+        let mut res_row = row![].spacing(3);
         for (lbl, scale) in [("50% Eco", 0.5_f32), ("75% Bal", 0.75_f32), ("100% Native", 1.0_f32)] {
             let active = (self.config.performance.render_scale - scale).abs() < 0.03;
-            res_tabs = res_tabs.push(
+            res_row = res_row.push(
                 button(text(lbl).size(12))
                     .padding([6, 12])
                     .style(theme::tab_button(active))
                     .on_press(Message::SetRenderScale(scale)),
             );
         }
+        let res_tabs = container(res_row)
+            .padding(3)
+            .style(theme::segmented_tray_style);
 
-        let mut speed_tabs = row![].spacing(4);
+        let mut speed_row = row![].spacing(3);
         for spd in [0.5_f32, 0.75, 1.0, 1.5] {
             let active = (self.config.performance.playback_speed - spd).abs() < 0.03;
-            speed_tabs = speed_tabs.push(
+            speed_row = speed_row.push(
                 button(text(format!("{spd}x")).size(12))
                     .padding([6, 11])
                     .style(theme::tab_button(active))
                     .on_press(Message::SetPlaybackSpeed(spd)),
             );
         }
+        let speed_tabs = container(speed_row)
+            .padding(3)
+            .style(theme::segmented_tray_style);
 
-        let mut scale_tabs = row![].spacing(4);
+        let mut scale_row = row![].spacing(3);
         for mode in ScaleMode::ALL {
-            scale_tabs = scale_tabs.push(
+            scale_row = scale_row.push(
                 button(text(mode.label()).size(12))
                     .padding([6, 12])
                     .style(theme::tab_button(
@@ -2286,18 +2306,21 @@ impl LumeUi {
                     .on_press(Message::SetScale(*mode)),
             );
         }
+        let scale_tabs = container(scale_row)
+            .padding(3)
+            .style(theme::segmented_tray_style);
 
-        let mut monitor_tabs = row![
+        let mut monitor_row = row![
             button(text("All").size(12))
                 .padding([6, 12])
                 .style(theme::tab_button(self.target_monitor.is_none()))
                 .on_press(Message::SelectMonitor(None))
         ]
-        .spacing(4);
+        .spacing(3);
         if let Some(ref st) = self.status {
             for mon in &st.monitors {
                 let selected = self.target_monitor.as_deref() == Some(mon.as_str());
-                monitor_tabs = monitor_tabs.push(
+                monitor_row = monitor_row.push(
                     button(text(mon).size(12))
                         .padding([6, 12])
                         .style(theme::tab_button(selected))
@@ -2305,6 +2328,9 @@ impl LumeUi {
                 );
             }
         }
+        let monitor_tabs = container(monitor_row)
+            .padding(3)
+            .style(theme::segmented_tray_style);
 
         let rendering_card = container(
             column![
@@ -2690,11 +2716,16 @@ fn grading_slider_row<'a>(
             .step(step)
             .style(theme::mono_slider)
             .width(Length::Fill),
-        text(val_text)
-            .size(12)
-            .color(theme::TEXT_PRIMARY)
-            .width(Length::Fixed(46.0))
-            .align_x(iced::alignment::Horizontal::Right),
+        container(
+            text(val_text)
+                .size(11)
+                .color(theme::TEXT_PRIMARY)
+                .width(Length::Fill)
+                .align_x(iced::alignment::Horizontal::Center),
+        )
+        .width(Length::Fixed(52.0))
+        .padding([4, 6])
+        .style(theme::value_pill_style),
     ]
     .spacing(12)
     .align_y(Alignment::Center)

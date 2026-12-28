@@ -8,30 +8,28 @@ pub const RADIUS_CONTROL: f32 = 10.0;
 pub const RADIUS_INNER: f32 = 8.0;
 pub const RADIUS_PILL: f32 = 999.0;
 
-// Frosted Liquid Glass Monochrome Palette (translucent layers over WGSL refraction backdrop)
+// Luxury Obsidian Studio Monochrome Palette (zero wireframe clutter, sculpted WGSL backdrop)
 pub const BG_SHELL: Color = Color::TRANSPARENT;
-pub const BG_WORKSPACE: Color = Color::from_rgba(0.047, 0.047, 0.063, 0.44);
-pub const BG_GLASS_CHROME: Color = Color::from_rgba(0.043, 0.043, 0.059, 0.62);
-pub const BG_CARD: Color = Color::from_rgba(0.075, 0.075, 0.098, 0.78);
-pub const BG_CARD_HOVER: Color = Color::from_rgba(0.110, 0.110, 0.141, 0.84);
-pub const BG_PILL: Color = Color::from_rgba(1.0, 1.0, 1.0, 0.075);
-pub const BG_PILL_HOVER: Color = Color::from_rgba(1.0, 1.0, 1.0, 0.145);
-pub const BG_INPUT: Color = Color::from_rgba(0.075, 0.075, 0.098, 0.82);
+pub const BG_CARD: Color = Color::from_rgba(0.059, 0.059, 0.078, 0.84);
+pub const BG_CARD_HOVER: Color = Color::from_rgba(0.094, 0.094, 0.122, 0.90);
+pub const BG_PILL: Color = Color::from_rgba(1.0, 1.0, 1.0, 0.08);
+pub const BG_PILL_HOVER: Color = Color::from_rgba(1.0, 1.0, 1.0, 0.16);
+pub const BG_INPUT: Color = Color::from_rgba(0.051, 0.051, 0.067, 0.86);
 
 pub const RIM_SUBTLE: Color = Color::from_rgba(1.0, 1.0, 1.0, 0.075);
-pub const RIM_GLASS: Color = Color::from_rgba(1.0, 1.0, 1.0, 0.13);
-pub const RIM_ACTIVE: Color = Color::from_rgba(1.0, 1.0, 1.0, 0.88);
+pub const RIM_GLASS: Color = Color::from_rgba(1.0, 1.0, 1.0, 0.12);
+pub const RIM_ACTIVE: Color = Color::from_rgba(1.0, 1.0, 1.0, 0.90);
 
 pub const TEXT_PRIMARY: Color = Color::from_rgb(0.961, 0.961, 0.973); // #F5F5F8
 pub const TEXT_SECONDARY: Color = Color::from_rgb(0.620, 0.620, 0.671); // #9E9EAB
 pub const TEXT_MUTED: Color = Color::from_rgb(0.412, 0.412, 0.467); // #696977
 
 pub const ACCENT_WHITE: Color = Color::from_rgb(0.973, 0.973, 0.984); // #F8F8FB
-pub const ACCENT_DARK: Color = Color::from_rgb(0.039, 0.039, 0.047); // #0A0A0C
+pub const ACCENT_DARK: Color = Color::from_rgb(0.035, 0.035, 0.047); // #09090C
 
 pub fn monochrome_theme() -> Theme {
     Theme::custom(
-        "LumeRust Frosted Liquid Glass".to_string(),
+        "LumeRust Obsidian Studio".to_string(),
         iced::theme::Palette {
             background: Color::TRANSPARENT,
             text: TEXT_PRIMARY,
@@ -68,16 +66,16 @@ pub fn shell_style(_theme: &Theme) -> container::Style {
 
 pub fn glass_chrome_style(_theme: &Theme) -> container::Style {
     container::Style {
-        background: Some(Background::Color(BG_GLASS_CHROME)),
-        border: glass_border(RADIUS, RIM_GLASS),
+        background: Some(Background::Color(Color::from_rgba(0.039, 0.039, 0.055, 0.56))),
+        border: glass_border(RADIUS, Color::from_rgba(1.0, 1.0, 1.0, 0.085)),
         ..Default::default()
     }
 }
 
 pub fn workspace_style(_theme: &Theme) -> container::Style {
     container::Style {
-        background: Some(Background::Color(BG_WORKSPACE)),
-        border: glass_border(RADIUS_WORKSPACE, RIM_SUBTLE),
+        background: Some(Background::Color(Color::from_rgba(0.035, 0.035, 0.047, 0.36))),
+        border: no_border(RADIUS_WORKSPACE),
         ..Default::default()
     }
 }
@@ -85,22 +83,38 @@ pub fn workspace_style(_theme: &Theme) -> container::Style {
 pub fn card_style(_theme: &Theme) -> container::Style {
     container::Style {
         background: Some(Background::Color(BG_CARD)),
-        border: glass_border(RADIUS, RIM_SUBTLE),
+        border: no_border(RADIUS),
         ..Default::default()
     }
 }
 
 pub fn spotlight_card_style(_theme: &Theme) -> container::Style {
     container::Style {
-        background: Some(Background::Color(Color::from_rgba(0.063, 0.063, 0.082, 0.72))),
-        border: glass_border(RADIUS, RIM_GLASS),
+        background: Some(Background::Color(Color::from_rgba(0.051, 0.051, 0.067, 0.78))),
+        border: glass_border(RADIUS, RIM_SUBTLE),
+        ..Default::default()
+    }
+}
+
+pub fn segmented_tray_style(_theme: &Theme) -> container::Style {
+    container::Style {
+        background: Some(Background::Color(Color::from_rgba(0.031, 0.031, 0.043, 0.90))),
+        border: glass_border(RADIUS_CONTROL, Color::from_rgba(1.0, 1.0, 1.0, 0.055)),
+        ..Default::default()
+    }
+}
+
+pub fn value_pill_style(_theme: &Theme) -> container::Style {
+    container::Style {
+        background: Some(Background::Color(Color::from_rgba(0.035, 0.035, 0.047, 0.92))),
+        border: no_border(7.0),
         ..Default::default()
     }
 }
 
 pub fn dropzone_style(_theme: &Theme) -> container::Style {
     container::Style {
-        background: Some(Background::Color(Color::from_rgba(0.070, 0.070, 0.090, 0.65))),
+        background: Some(Background::Color(Color::from_rgba(0.055, 0.055, 0.075, 0.72))),
         border: glass_border(RADIUS, RIM_GLASS),
         ..Default::default()
     }
@@ -108,7 +122,7 @@ pub fn dropzone_style(_theme: &Theme) -> container::Style {
 
 pub fn notice_style(_theme: &Theme) -> container::Style {
     container::Style {
-        background: Some(Background::Color(Color::from_rgba(0.110, 0.110, 0.141, 0.90))),
+        background: Some(Background::Color(Color::from_rgba(0.094, 0.094, 0.122, 0.92))),
         border: glass_border(RADIUS, RIM_GLASS),
         ..Default::default()
     }
@@ -116,8 +130,8 @@ pub fn notice_style(_theme: &Theme) -> container::Style {
 
 pub fn thumb_frame_style(_theme: &Theme) -> container::Style {
     container::Style {
-        background: Some(Background::Color(Color::from_rgba(0.043, 0.043, 0.055, 0.85))),
-        border: glass_border(RADIUS_INNER, RIM_SUBTLE),
+        background: Some(Background::Color(Color::from_rgba(0.035, 0.035, 0.047, 0.92))),
+        border: no_border(RADIUS_INNER),
         ..Default::default()
     }
 }
@@ -133,7 +147,7 @@ pub fn white_pill_badge(_theme: &Theme) -> container::Style {
 pub fn subtle_pill_badge(_theme: &Theme) -> container::Style {
     container::Style {
         background: Some(Background::Color(BG_PILL)),
-        border: glass_border(RADIUS_PILL, RIM_SUBTLE),
+        border: no_border(RADIUS_PILL),
         ..Default::default()
     }
 }
@@ -159,13 +173,13 @@ pub fn primary_button(_theme: &Theme, status: button::Status) -> button::Style {
     }
 }
 
-/// Translucent frosted glass pill button.
+/// Borderless smoked glass pill button.
 pub fn tonal_button(_theme: &Theme, status: button::Status) -> button::Style {
-    let (bg, rim) = match status {
-        button::Status::Hovered => (BG_PILL_HOVER, RIM_GLASS),
-        button::Status::Pressed => (BG_CARD, RIM_SUBTLE),
-        button::Status::Disabled => (Color::from_rgba(1.0, 1.0, 1.0, 0.03), Color::TRANSPARENT),
-        button::Status::Active => (BG_PILL, RIM_SUBTLE),
+    let bg = match status {
+        button::Status::Hovered => BG_PILL_HOVER,
+        button::Status::Pressed => BG_CARD,
+        button::Status::Disabled => Color::from_rgba(1.0, 1.0, 1.0, 0.03),
+        button::Status::Active => BG_PILL,
     };
     button::Style {
         background: Some(Background::Color(bg)),
@@ -174,7 +188,7 @@ pub fn tonal_button(_theme: &Theme, status: button::Status) -> button::Style {
         } else {
             TEXT_PRIMARY
         },
-        border: glass_border(RADIUS_CONTROL, rim),
+        border: no_border(RADIUS_CONTROL),
         ..Default::default()
     }
 }
@@ -195,41 +209,45 @@ pub fn ghost_button(_theme: &Theme, status: button::Status) -> button::Style {
     }
 }
 
-/// Frosted inline tab pill.
+/// Luxury segmented pill segment: crisp pure-white elevated pill when active.
 pub fn tab_button(active: bool) -> impl Fn(&Theme, button::Status) -> button::Style {
     move |_theme, status| {
-        let (bg, text_col, rim) = if active {
-            (BG_PILL_HOVER, TEXT_PRIMARY, RIM_GLASS)
+        let (bg, text_col) = if active {
+            let white = match status {
+                button::Status::Hovered => Color::WHITE,
+                _ => ACCENT_WHITE,
+            };
+            (white, ACCENT_DARK)
         } else {
             match status {
-                button::Status::Hovered => (BG_PILL, TEXT_PRIMARY, Color::TRANSPARENT),
-                _ => (Color::TRANSPARENT, TEXT_MUTED, Color::TRANSPARENT),
+                button::Status::Hovered => (Color::from_rgba(1.0, 1.0, 1.0, 0.08), TEXT_PRIMARY),
+                _ => (Color::TRANSPARENT, TEXT_MUTED),
             }
         };
         button::Style {
             background: Some(Background::Color(bg)),
             text_color: text_col,
-            border: glass_border(RADIUS_INNER, rim),
+            border: no_border(RADIUS_INNER),
             ..Default::default()
         }
     }
 }
 
-/// Frosted sidebar navigation item.
+/// Frosted sidebar navigation item (borderless tonal highlight).
 pub fn nav_button(active: bool) -> impl Fn(&Theme, button::Status) -> button::Style {
     move |_theme, status| {
-        let (bg, text_col, rim) = if active {
-            (BG_PILL_HOVER, TEXT_PRIMARY, RIM_GLASS)
+        let (bg, text_col) = if active {
+            (Color::from_rgba(1.0, 1.0, 1.0, 0.12), TEXT_PRIMARY)
         } else {
             match status {
-                button::Status::Hovered => (BG_PILL, TEXT_PRIMARY, RIM_SUBTLE),
-                _ => (Color::TRANSPARENT, TEXT_SECONDARY, Color::TRANSPARENT),
+                button::Status::Hovered => (Color::from_rgba(1.0, 1.0, 1.0, 0.06), TEXT_PRIMARY),
+                _ => (Color::TRANSPARENT, TEXT_SECONDARY),
             }
         };
         button::Style {
             background: Some(Background::Color(bg)),
             text_color: text_col,
-            border: glass_border(RADIUS_CONTROL, rim),
+            border: no_border(RADIUS_CONTROL),
             ..Default::default()
         }
     }
@@ -237,25 +255,25 @@ pub fn nav_button(active: bool) -> impl Fn(&Theme, button::Status) -> button::St
 
 /// Compact square glass icon button (`+`, `×`).
 pub fn icon_button(_theme: &Theme, status: button::Status) -> button::Style {
-    let (bg, text_col, rim) = match status {
-        button::Status::Hovered => (BG_PILL_HOVER, TEXT_PRIMARY, RIM_GLASS),
-        button::Status::Pressed => (BG_CARD, TEXT_PRIMARY, RIM_SUBTLE),
-        _ => (BG_PILL, TEXT_SECONDARY, RIM_SUBTLE),
+    let (bg, text_col) = match status {
+        button::Status::Hovered => (BG_PILL_HOVER, TEXT_PRIMARY),
+        button::Status::Pressed => (BG_CARD, TEXT_PRIMARY),
+        _ => (BG_PILL, TEXT_SECONDARY),
     };
     button::Style {
         background: Some(Background::Color(bg)),
         text_color: text_col,
-        border: glass_border(RADIUS_INNER, rim),
+        border: no_border(RADIUS_INNER),
         ..Default::default()
     }
 }
 
-/// Clickable wallpaper tile with frosted rim; crisp white selection ring when active.
+/// Clickable wallpaper tile: borderless by default, crisp white selection ring ONLY when active.
 pub fn tile_button(active: bool) -> impl Fn(&Theme, button::Status) -> button::Style {
     move |_theme, status| {
         let bg = match status {
             button::Status::Hovered => BG_CARD_HOVER,
-            button::Status::Pressed => BG_WORKSPACE,
+            button::Status::Pressed => Color::from_rgba(0.035, 0.035, 0.047, 0.90),
             _ => {
                 if active {
                     BG_CARD_HOVER
@@ -271,7 +289,7 @@ pub fn tile_button(active: bool) -> impl Fn(&Theme, button::Status) -> button::S
                 radius: RADIUS.into(),
             }
         } else {
-            glass_border(RADIUS, RIM_SUBTLE)
+            no_border(RADIUS)
         };
         button::Style {
             background: Some(Background::Color(bg)),
@@ -286,7 +304,7 @@ pub fn tile_button(active: bool) -> impl Fn(&Theme, button::Status) -> button::S
 pub fn mono_input(_theme: &Theme, status: text_input::Status) -> text_input::Style {
     let bg = match status {
         text_input::Status::Focused => BG_CARD_HOVER,
-        text_input::Status::Hovered => Color::from_rgb(0.102, 0.102, 0.120),
+        text_input::Status::Hovered => Color::from_rgba(0.095, 0.095, 0.122, 0.88),
         _ => BG_INPUT,
     };
     text_input::Style {
@@ -299,40 +317,55 @@ pub fn mono_input(_theme: &Theme, status: text_input::Status) -> text_input::Sty
     }
 }
 
+/// Precision hardware studio fader slider: 6px rounded rail + collared white dial knob.
 pub fn mono_slider(_theme: &Theme, status: slider::Status) -> slider::Style {
-    let handle_bg = match status {
-        slider::Status::Hovered | slider::Status::Dragged => Color::WHITE,
-        slider::Status::Active => ACCENT_WHITE,
+    let (handle_bg, collar) = match status {
+        slider::Status::Hovered | slider::Status::Dragged => {
+            (Color::WHITE, Color::from_rgb(0.025, 0.025, 0.035))
+        }
+        slider::Status::Active => (ACCENT_WHITE, Color::from_rgb(0.039, 0.039, 0.055)),
     };
     slider::Style {
         rail: slider::Rail {
             backgrounds: (
                 Background::Color(ACCENT_WHITE),
-                Background::Color(BG_PILL),
+                Background::Color(Color::from_rgba(1.0, 1.0, 1.0, 0.11)),
             ),
-            width: 4.0,
-            border: no_border(4.0),
+            width: 6.0,
+            border: no_border(6.0),
         },
         handle: slider::Handle {
-            shape: slider::HandleShape::Circle { radius: 6.5 },
+            shape: slider::HandleShape::Circle { radius: 8.5 },
             background: Background::Color(handle_bg),
-            border_width: 0.0,
-            border_color: Color::TRANSPARENT,
+            border_width: 2.5,
+            border_color: collar,
         },
     }
 }
 
 pub fn mono_toggler(_theme: &Theme, status: toggler::Status) -> toggler::Style {
-    let (bg, fg) = match status {
+    let (bg, fg, border_w, border_c) = match status {
         toggler::Status::Active { is_toggled: true }
-        | toggler::Status::Hovered { is_toggled: true } => (ACCENT_WHITE, ACCENT_DARK),
-        toggler::Status::Hovered { is_toggled: false } => (BG_PILL_HOVER, TEXT_PRIMARY),
-        _ => (BG_PILL, TEXT_SECONDARY),
+        | toggler::Status::Hovered { is_toggled: true } => {
+            (ACCENT_WHITE, ACCENT_DARK, 0.0, Color::TRANSPARENT)
+        }
+        toggler::Status::Hovered { is_toggled: false } => (
+            Color::from_rgba(1.0, 1.0, 1.0, 0.15),
+            TEXT_PRIMARY,
+            1.0,
+            RIM_GLASS,
+        ),
+        _ => (
+            Color::from_rgba(1.0, 1.0, 1.0, 0.08),
+            TEXT_SECONDARY,
+            1.0,
+            RIM_SUBTLE,
+        ),
     };
     toggler::Style {
         background: bg,
-        background_border_width: 0.0,
-        background_border_color: Color::TRANSPARENT,
+        background_border_width: border_w,
+        background_border_color: border_c,
         foreground: fg,
         foreground_border_width: 0.0,
         foreground_border_color: Color::TRANSPARENT,
@@ -342,7 +375,7 @@ pub fn mono_toggler(_theme: &Theme, status: toggler::Status) -> toggler::Style {
 pub fn mono_scrollable(theme: &Theme, status: scrollable::Status) -> scrollable::Style {
     let mut style = scrollable::default(theme, status);
     style.vertical_rail.background = Some(Background::Color(Color::TRANSPARENT));
-    style.vertical_rail.scroller.color = Color::from_rgba(1.0, 1.0, 1.0, 0.12);
+    style.vertical_rail.scroller.color = Color::from_rgba(1.0, 1.0, 1.0, 0.16);
     style.vertical_rail.scroller.border = no_border(6.0);
     style
 }
