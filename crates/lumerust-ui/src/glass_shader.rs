@@ -278,37 +278,41 @@ fn fs_main(in: VsOut) -> @location(0) vec4<f32> {
     let t = u.time;
     let aspect = vec2<f32>(u.resolution.x / max(u.resolution.y, 1.0), 1.0);
 
-    // Rich obsidian-graphite frosted studio base
-    var base = mix(vec3<f32>(0.022, 0.022, 0.028), vec3<f32>(0.045, 0.045, 0.056), 1.0 - uv.y * 0.75);
+    // Rich deep obsidian studio base (opaque so desktop text never bleeds through)
+    var base = mix(vec3<f32>(0.032, 0.033, 0.040), vec3<f32>(0.062, 0.064, 0.078), 1.0 - uv.y * 0.85);
 
-    // Sculpted frosted optical orbs behind the glass (inspired by frosted iOS/OneUI concept)
-    let orb1_c = vec2<f32>(0.22 + sin(t * 0.16) * 0.04, 0.28 + cos(t * 0.13) * 0.03);
-    let orb2_c = vec2<f32>(0.78 + cos(t * 0.14) * 0.05, 0.66 + sin(t * 0.18) * 0.04);
-    let orb3_c = vec2<f32>(0.54 + sin(t * 0.11) * 0.04, 0.18 + cos(t * 0.15) * 0.03);
+    // Soft frosted optical glass light volumes (like Reference 1's diffused frosted surface)
+    let orb1_c = vec2<f32>(0.18 + sin(t * 0.14) * 0.03, 0.22 + cos(t * 0.11) * 0.03);
+    let orb2_c = vec2<f32>(0.82 + cos(t * 0.12) * 0.04, 0.72 + sin(t * 0.15) * 0.03);
+    let orb3_c = vec2<f32>(0.52 + sin(t * 0.09) * 0.03, 0.14 + cos(t * 0.13) * 0.02);
 
-    let o1 = orb_refract(uv, orb1_c, 0.34, aspect);
-    let o2 = orb_refract(uv, orb2_c, 0.40, aspect);
-    let o3 = orb_refract(uv, orb3_c, 0.26, aspect);
+    let o1 = orb_refract(uv, orb1_c, 0.42, aspect);
+    let o2 = orb_refract(uv, orb2_c, 0.48, aspect);
+    let o3 = orb_refract(uv, orb3_c, 0.34, aspect);
 
-    // Flowing frosted glass caustic ribbon
-    let wave = sin(uv.x * 4.2 + t * 0.25 + cos(uv.y * 3.1 - t * 0.20));
-    let ribbon = pow(0.5 + 0.5 * wave, 4.5);
+    // Smooth curved frosted glass caustic
+    let wave = sin(uv.x * 3.6 + t * 0.22 + cos(uv.y * 2.8 - t * 0.17));
+    let ribbon = pow(0.5 + 0.5 * wave, 4.0);
 
-    // Diagonal optical glass reflection sweep (reacts gently to tab switch pulse)
-    let sweep_pos = 0.78 + sin(t * 0.14) * 0.04 - u.pulse * 0.12;
-    let diag = exp(-abs((uv.x * 0.72 + uv.y * 0.48) - sweep_pos) * 8.5);
+    // Diagonal optical glass reflection sweep (reacts smoothly on tab switch)
+    let sweep_pos = 0.76 + sin(t * 0.12) * 0.03 - u.pulse * 0.14;
+    let diag = exp(-abs((uv.x * 0.72 + uv.y * 0.48) - sweep_pos) * 7.5);
 
-    // Cursor-reactive optical lens highlight
+    // Cursor-reactive optical lens sheen
     let d_cursor = length((uv - u.cursor) * aspect);
-    let lens = exp(-d_cursor * 2.5) * 0.095;
+    let lens = exp(-d_cursor * 2.4) * 0.095;
 
-    let lum = (o1 * 0.16 + o2 * 0.15 + o3 * 0.12 + ribbon * 0.055 + diag * (0.065 + u.pulse * 0.05) + lens) * u.intensity;
+    let lum = (o1 * 0.22 + o2 * 0.20 + o3 * 0.16 + ribbon * 0.055 + diag * (0.075 + u.pulse * 0.06) + lens) * u.intensity;
     var col = base + vec3<f32>(lum);
 
-    // Subtle frosted glass micro-grain (eliminates banding)
-    let grain = (hash12(in.pos.xy) - 0.5) * 0.011;
+    // Subtle vignette for studio focus
+    let vig = smoothstep(1.15, 0.25, length((uv - vec2<f32>(0.5, 0.48)) * aspect));
+    col = col * mix(0.76, 1.0, vig);
+
+    // Micro-frost dithering (eliminates 8-bit gradient banding)
+    let grain = (hash12(in.pos.xy) - 0.5) * 0.008;
     col = clamp(col + vec3<f32>(grain), vec3<f32>(0.0), vec3<f32>(1.0));
 
-    return vec4<f32>(col, 0.88);
+    return vec4<f32>(col, 1.0);
 }
 "#;

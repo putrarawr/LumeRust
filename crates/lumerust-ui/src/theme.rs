@@ -67,7 +67,7 @@ fn glass_shadow(blur: f32, alpha: f32) -> Shadow {
 pub fn shell_style(_theme: &Theme) -> container::Style {
     container::Style {
         background: Some(Background::Color(BG_SHELL)),
-        border: glass_border(RADIUS_WORKSPACE, RIM_GLASS),
+        border: no_border(0.0),
         ..Default::default()
     }
 }
@@ -75,9 +75,9 @@ pub fn shell_style(_theme: &Theme) -> container::Style {
 /// Top floating glass header & dock bar (Reference 1 & 2 aesthetic).
 pub fn glass_chrome_style(_theme: &Theme) -> container::Style {
     container::Style {
-        background: Some(Background::Color(Color::from_rgba(0.055, 0.055, 0.074, 0.62))),
-        border: glass_border(RADIUS, RIM_GLASS),
-        shadow: glass_shadow(22.0, 0.42),
+        background: Some(Background::Color(Color::from_rgba(0.075, 0.077, 0.095, 0.62))),
+        border: glass_border(RADIUS, Color::from_rgba(1.0, 1.0, 1.0, 0.12)),
+        shadow: glass_shadow(20.0, 0.36),
         ..Default::default()
     }
 }
@@ -85,9 +85,9 @@ pub fn glass_chrome_style(_theme: &Theme) -> container::Style {
 /// Floating pill dock container for the main navigation tabs (Reference 2 `UI Tabs`).
 pub fn dock_tray_style(_theme: &Theme) -> container::Style {
     container::Style {
-        background: Some(Background::Color(Color::from_rgba(0.035, 0.035, 0.047, 0.82))),
-        border: glass_border(RADIUS_PILL, Color::from_rgba(1.0, 1.0, 1.0, 0.12)),
-        shadow: glass_shadow(18.0, 0.45),
+        background: Some(Background::Color(Color::from_rgba(0.045, 0.046, 0.058, 0.78))),
+        border: glass_border(RADIUS_PILL, Color::from_rgba(1.0, 1.0, 1.0, 0.10)),
+        shadow: glass_shadow(16.0, 0.38),
         ..Default::default()
     }
 }
@@ -102,7 +102,7 @@ pub fn dock_dot_style(active: bool) -> impl Fn(&Theme) -> container::Style {
         border: no_border(RADIUS_PILL),
         shadow: if active {
             Shadow {
-                color: Color::from_rgba(1.0, 1.0, 1.0, 0.55),
+                color: Color::from_rgba(1.0, 1.0, 1.0, 0.65),
                 offset: Vector::ZERO,
                 blur_radius: 6.0,
             }
@@ -121,43 +121,52 @@ pub fn workspace_style(_theme: &Theme) -> container::Style {
     }
 }
 
-/// Translucent Frosted Liquid Glass card with specular rim & soft elevation shadow.
+/// Translucent Frosted Liquid Glass card (soft glass fill, subtle top specular rim, zero wireframe clutter).
 pub fn card_style(_theme: &Theme) -> container::Style {
     container::Style {
-        background: Some(Background::Color(BG_CARD)),
-        border: glass_border(RADIUS, RIM_SUBTLE),
-        shadow: glass_shadow(20.0, 0.36),
+        background: Some(Background::Color(Color::from_rgba(0.082, 0.084, 0.104, 0.56))),
+        border: glass_border(RADIUS, Color::from_rgba(1.0, 1.0, 1.0, 0.085)),
+        shadow: glass_shadow(22.0, 0.32),
+        ..Default::default()
+    }
+}
+
+/// Borderless nested row item inside cards (e.g., Quick Shaders list) — no box-in-box borders.
+pub fn nested_item_style(_theme: &Theme) -> container::Style {
+    container::Style {
+        background: Some(Background::Color(Color::from_rgba(1.0, 1.0, 1.0, 0.045))),
+        border: no_border(RADIUS_CONTROL),
         ..Default::default()
     }
 }
 
 pub fn segmented_tray_style(_theme: &Theme) -> container::Style {
     container::Style {
-        background: Some(Background::Color(Color::from_rgba(0.031, 0.031, 0.043, 0.86))),
-        border: glass_border(RADIUS_CONTROL, Color::from_rgba(1.0, 1.0, 1.0, 0.08)),
+        background: Some(Background::Color(Color::from_rgba(0.035, 0.036, 0.046, 0.65))),
+        border: no_border(RADIUS_CONTROL),
         ..Default::default()
     }
 }
 
 pub fn value_pill_style(_theme: &Theme) -> container::Style {
     container::Style {
-        background: Some(Background::Color(Color::from_rgba(0.035, 0.035, 0.047, 0.90))),
-        border: glass_border(8.0, Color::from_rgba(1.0, 1.0, 1.0, 0.08)),
+        background: Some(Background::Color(Color::from_rgba(1.0, 1.0, 1.0, 0.065))),
+        border: no_border(7.0),
         ..Default::default()
     }
 }
 
 pub fn dropzone_style(_theme: &Theme) -> container::Style {
     container::Style {
-        background: Some(Background::Color(Color::from_rgba(0.055, 0.055, 0.075, 0.62))),
-        border: glass_border(RADIUS, RIM_GLASS),
+        background: Some(Background::Color(Color::from_rgba(1.0, 1.0, 1.0, 0.035))),
+        border: no_border(RADIUS),
         ..Default::default()
     }
 }
 
 pub fn notice_style(_theme: &Theme) -> container::Style {
     container::Style {
-        background: Some(Background::Color(Color::from_rgba(0.090, 0.090, 0.118, 0.86))),
+        background: Some(Background::Color(Color::from_rgba(0.110, 0.112, 0.138, 0.85))),
         border: glass_border(RADIUS, RIM_GLASS),
         shadow: glass_shadow(16.0, 0.35),
         ..Default::default()
@@ -166,8 +175,8 @@ pub fn notice_style(_theme: &Theme) -> container::Style {
 
 pub fn thumb_frame_style(_theme: &Theme) -> container::Style {
     container::Style {
-        background: Some(Background::Color(Color::from_rgba(0.035, 0.035, 0.047, 0.90))),
-        border: glass_border(RADIUS_INNER, Color::from_rgba(1.0, 1.0, 1.0, 0.07)),
+        background: Some(Background::Color(Color::from_rgba(0.035, 0.035, 0.047, 0.85))),
+        border: no_border(RADIUS_INNER),
         ..Default::default()
     }
 }
@@ -183,12 +192,12 @@ pub fn white_pill_badge(_theme: &Theme) -> container::Style {
 pub fn subtle_pill_badge(_theme: &Theme) -> container::Style {
     container::Style {
         background: Some(Background::Color(BG_PILL)),
-        border: glass_border(RADIUS_PILL, RIM_SUBTLE),
+        border: no_border(RADIUS_PILL),
         ..Default::default()
     }
 }
 
-/// Crisp white primary CTA (used sparingly for the main focal action).
+/// Crisp white primary CTA (used sparingly for the 1 main focal action).
 pub fn primary_button(_theme: &Theme, status: button::Status) -> button::Style {
     let bg = match status {
         button::Status::Hovered => Color::WHITE,
@@ -210,13 +219,13 @@ pub fn primary_button(_theme: &Theme, status: button::Status) -> button::Style {
     }
 }
 
-/// Frosted liquid glass pill button with specular rim highlight.
+/// Borderless frosted glass pill button.
 pub fn tonal_button(_theme: &Theme, status: button::Status) -> button::Style {
-    let (bg, rim) = match status {
-        button::Status::Hovered => (BG_PILL_HOVER, RIM_GLASS),
-        button::Status::Pressed => (BG_CARD, RIM_SUBTLE),
-        button::Status::Disabled => (Color::from_rgba(1.0, 1.0, 1.0, 0.03), Color::TRANSPARENT),
-        button::Status::Active => (BG_PILL, RIM_SUBTLE),
+    let bg = match status {
+        button::Status::Hovered => BG_PILL_HOVER,
+        button::Status::Pressed => Color::from_rgba(1.0, 1.0, 1.0, 0.05),
+        button::Status::Disabled => Color::from_rgba(1.0, 1.0, 1.0, 0.03),
+        button::Status::Active => BG_PILL,
     };
     button::Style {
         background: Some(Background::Color(bg)),
@@ -225,7 +234,7 @@ pub fn tonal_button(_theme: &Theme, status: button::Status) -> button::Style {
         } else {
             TEXT_PRIMARY
         },
-        border: glass_border(RADIUS_CONTROL, rim),
+        border: no_border(RADIUS_CONTROL),
         ..Default::default()
     }
 }
@@ -282,25 +291,29 @@ pub fn dock_tab_button(active: bool) -> impl Fn(&Theme, button::Status) -> butto
     }
 }
 
-/// Luxury segmented pill segment: crisp pure-white elevated pill when active.
+/// Reference-2 segmented pill: smoked frosted glass highlight when active (never loud white blocks).
 pub fn tab_button(active: bool) -> impl Fn(&Theme, button::Status) -> button::Style {
     move |_theme, status| {
-        let (bg, text_col) = if active {
-            let white = match status {
-                button::Status::Hovered => Color::WHITE,
-                _ => ACCENT_WHITE,
+        let (bg, text_col, rim) = if active {
+            let fill = match status {
+                button::Status::Hovered => Color::from_rgba(1.0, 1.0, 1.0, 0.20),
+                _ => Color::from_rgba(1.0, 1.0, 1.0, 0.15),
             };
-            (white, ACCENT_DARK)
+            (fill, TEXT_PRIMARY, Color::from_rgba(1.0, 1.0, 1.0, 0.18))
         } else {
             match status {
-                button::Status::Hovered => (Color::from_rgba(1.0, 1.0, 1.0, 0.08), TEXT_PRIMARY),
-                _ => (Color::TRANSPARENT, TEXT_MUTED),
+                button::Status::Hovered => (
+                    Color::from_rgba(1.0, 1.0, 1.0, 0.06),
+                    TEXT_PRIMARY,
+                    Color::TRANSPARENT,
+                ),
+                _ => (Color::TRANSPARENT, TEXT_MUTED, Color::TRANSPARENT),
             }
         };
         button::Style {
             background: Some(Background::Color(bg)),
             text_color: text_col,
-            border: no_border(RADIUS_INNER),
+            border: glass_border(RADIUS_INNER, rim),
             ..Default::default()
         }
     }
@@ -308,30 +321,30 @@ pub fn tab_button(active: bool) -> impl Fn(&Theme, button::Status) -> button::St
 
 /// Compact square glass icon button (`+`, `×`).
 pub fn icon_button(_theme: &Theme, status: button::Status) -> button::Style {
-    let (bg, text_col, rim) = match status {
-        button::Status::Hovered => (BG_PILL_HOVER, TEXT_PRIMARY, RIM_GLASS),
-        button::Status::Pressed => (BG_CARD, TEXT_PRIMARY, RIM_SUBTLE),
-        _ => (BG_PILL, TEXT_SECONDARY, RIM_SUBTLE),
+    let (bg, text_col) = match status {
+        button::Status::Hovered => (BG_PILL_HOVER, TEXT_PRIMARY),
+        button::Status::Pressed => (BG_CARD, TEXT_PRIMARY),
+        _ => (BG_PILL, TEXT_SECONDARY),
     };
     button::Style {
         background: Some(Background::Color(bg)),
         text_color: text_col,
-        border: glass_border(RADIUS_INNER, rim),
+        border: no_border(RADIUS_INNER),
         ..Default::default()
     }
 }
 
-/// Clickable frosted wallpaper tile with specular rim; crisp white selection ring when active.
+/// Clickable frosted wallpaper tile; crisp white selection ring ONLY when active.
 pub fn tile_button(active: bool) -> impl Fn(&Theme, button::Status) -> button::Style {
     move |_theme, status| {
         let bg = match status {
-            button::Status::Hovered => BG_CARD_HOVER,
-            button::Status::Pressed => Color::from_rgba(0.035, 0.035, 0.047, 0.90),
+            button::Status::Hovered => Color::from_rgba(1.0, 1.0, 1.0, 0.09),
+            button::Status::Pressed => Color::from_rgba(1.0, 1.0, 1.0, 0.04),
             _ => {
                 if active {
-                    BG_CARD_HOVER
+                    Color::from_rgba(1.0, 1.0, 1.0, 0.10)
                 } else {
-                    BG_CARD
+                    Color::from_rgba(1.0, 1.0, 1.0, 0.045)
                 }
             }
         };
@@ -342,28 +355,27 @@ pub fn tile_button(active: bool) -> impl Fn(&Theme, button::Status) -> button::S
                 radius: RADIUS.into(),
             }
         } else {
-            glass_border(RADIUS, RIM_SUBTLE)
+            no_border(RADIUS)
         };
         button::Style {
             background: Some(Background::Color(bg)),
             text_color: TEXT_PRIMARY,
             border,
-            shadow: glass_shadow(14.0, 0.28),
             ..Default::default()
         }
     }
 }
 
-/// Soft frosted glass search input.
+/// Soft borderless frosted glass search input.
 pub fn mono_input(_theme: &Theme, status: text_input::Status) -> text_input::Style {
-    let (bg, rim) = match status {
-        text_input::Status::Focused => (BG_CARD_HOVER, RIM_GLASS),
-        text_input::Status::Hovered => (Color::from_rgba(0.095, 0.095, 0.122, 0.85), RIM_SUBTLE),
-        _ => (BG_INPUT, RIM_SUBTLE),
+    let bg = match status {
+        text_input::Status::Focused => Color::from_rgba(1.0, 1.0, 1.0, 0.11),
+        text_input::Status::Hovered => Color::from_rgba(1.0, 1.0, 1.0, 0.085),
+        _ => Color::from_rgba(1.0, 1.0, 1.0, 0.055),
     };
     text_input::Style {
         background: Background::Color(bg),
-        border: glass_border(RADIUS_PILL, rim),
+        border: no_border(RADIUS_PILL),
         icon: TEXT_SECONDARY,
         placeholder: TEXT_MUTED,
         value: TEXT_PRIMARY,

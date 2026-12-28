@@ -50,7 +50,7 @@ fn main() -> iced::Result {
         size: iced::Size::new(win_w, win_h),
         position: window::Position::Centered,
         min_size: Some(iced::Size::new(860.0, 520.0)),
-        transparent: true,
+        transparent: false,
         icon: thumbs::app_window_icon(),
         platform_specific: window::settings::PlatformSpecific {
             application_id: "lumerust-ui".to_string(),
@@ -1376,15 +1376,25 @@ impl LumeUi {
 
     fn view_overview(&self) -> Element<'_, Message> {
         let top_row = row![
-            container(self.view_hero_stage_card()).width(Length::FillPortion(4)),
-            container(self.view_telemetry_chart_card()).width(Length::FillPortion(5)),
-            container(self.view_quick_shaders_rail()).width(Length::FillPortion(4)),
+            container(self.view_hero_stage_card())
+                .width(Length::FillPortion(4))
+                .height(Length::Fixed(272.0)),
+            container(self.view_telemetry_chart_card())
+                .width(Length::FillPortion(5))
+                .height(Length::Fixed(272.0)),
+            container(self.view_quick_shaders_rail())
+                .width(Length::FillPortion(4))
+                .height(Length::Fixed(272.0)),
         ]
         .spacing(12);
 
         let bottom_row = row![
-            container(self.view_collection_panel(true)).width(Length::FillPortion(9)),
-            container(self.view_engine_detail_card()).width(Length::FillPortion(4)),
+            container(self.view_collection_panel(true))
+                .width(Length::FillPortion(9))
+                .height(Length::Fixed(226.0)),
+            container(self.view_engine_detail_card())
+                .width(Length::FillPortion(4))
+                .height(Length::Fixed(226.0)),
         ]
         .spacing(12);
 
@@ -1393,7 +1403,9 @@ impl LumeUi {
 
     fn view_hero_stage_card(&self) -> Element<'_, Message> {
         let active = self.active_source();
-        let preview: Element<'_, Message> = if let Some(handle) = self.preview_for_source(active) {
+        let fallback_handle = self.shader_thumbs.get(&BuiltinShader::AuroraFlow).cloned();
+        let preview_handle = self.preview_for_source(active).or(fallback_handle);
+        let preview: Element<'_, Message> = if let Some(handle) = preview_handle {
             container(
                 img_widget(handle)
                     .width(Length::Fill)
@@ -1401,27 +1413,31 @@ impl LumeUi {
                     .content_fit(ContentFit::Cover),
             )
             .width(Length::Fill)
-            .height(104)
+            .height(106)
             .style(theme::thumb_frame_style)
             .clip(true)
             .into()
         } else {
-            container(text("No preview").size(11).color(theme::TEXT_MUTED))
-                .width(Length::Fill)
-                .height(104)
-                .align_x(iced::alignment::Horizontal::Center)
-                .align_y(iced::alignment::Vertical::Center)
+            container(Space::new(Length::Fill, 106))
                 .style(theme::thumb_frame_style)
                 .into()
         };
 
-        let title = truncate_label(&clean_source_title(active), 22);
-        let subtitle = format!(
-            "{} · {} fps · {:.0}%",
-            source_kind_label(active),
-            self.config.performance.fps_cap,
-            self.config.performance.render_scale * 100.0
-        );
+        let title = if self.status.is_none() && self.library_items.is_empty() {
+            "Studio Ready".to_string()
+        } else {
+            truncate_label(&clean_source_title(active), 22)
+        };
+        let subtitle = if self.status.is_none() && self.library_items.is_empty() {
+            "Import media or pick a shader".to_string()
+        } else {
+            format!(
+                "{} · {} fps · {:.0}%",
+                source_kind_label(active),
+                self.config.performance.fps_cap,
+                self.config.performance.render_scale * 100.0
+            )
+        };
 
         let active_preset = self.config.performance.active_preset();
         let mut preset_row = row![].spacing(3);
@@ -1444,26 +1460,27 @@ impl LumeUi {
             .width(Length::Fill)
             .style(theme::segmented_tray_style);
 
-        let (cta_label, cta_msg) = if self.library_items.is_empty() {
-            ("Import wallpaper", Message::ImportFiles)
+        let (cta_label, cta_msg, use_primary) = if self.library_items.is_empty() {
+            ("Import wallpaper", Message::ImportFiles, false)
         } else if self.status.is_some() {
             let label = if self.status.as_ref().is_some_and(|s| s.paused) {
                 "Resume playback"
             } else {
                 "Pause playback"
             };
-            (label, Message::TogglePause)
+            (label, Message::TogglePause, false)
         } else {
-            ("Start engine", Message::StartDaemon)
+            ("Start engine", Message::StartDaemon, true)
         };
 
         container(
             column![
                 preview,
-                Space::with_height(4),
+                Space::with_height(2),
                 text(title).size(15).color(theme::TEXT_PRIMARY),
                 text(subtitle).size(11).color(theme::TEXT_SECONDARY),
                 preset_tray,
+                Space::with_height(Length::Fill),
                 button(
                     text(cta_label)
                         .size(12)
@@ -1471,14 +1488,20 @@ impl LumeUi {
                         .align_x(iced::alignment::Horizontal::Center)
                 )
                 .width(Length::Fill)
-                .padding([9, 14])
-                .style(theme::primary_button)
+                .padding([8, 14])
+                .style(if use_primary {
+                    theme::primary_button
+                } else {
+                    theme::tonal_button
+                })
                 .on_press(cta_msg),
             ]
-            .spacing(6),
+            .spacing(5)
+            .height(Length::Fill),
         )
         .padding(16)
         .width(Length::Fill)
+        .height(Length::Fill)
         .style(theme::card_style)
         .into()
     }
@@ -1552,20 +1575,22 @@ impl LumeUi {
                 .align_y(Alignment::Center),
                 Space::with_height(8),
                 telemetry_chart(samples, max_val, is_live),
-                Space::with_height(8),
+                Space::with_height(Length::Fill),
                 row![
                     text(big_val).size(22).color(theme::TEXT_PRIMARY),
                     Space::with_width(Length::Fill),
-                    container(text(pill_val).size(10).color(theme::ACCENT_DARK))
+                    container(text(pill_val).size(10).color(theme::TEXT_SECONDARY))
                         .padding([4, 10])
-                        .style(theme::white_pill_badge),
+                        .style(theme::subtle_pill_badge),
                 ]
                 .align_y(Alignment::Center),
             ]
-            .spacing(4),
+            .spacing(4)
+            .height(Length::Fill),
         )
         .padding(16)
         .width(Length::Fill)
+        .height(Length::Fill)
         .style(theme::card_style)
         .into()
     }
@@ -1590,7 +1615,8 @@ impl LumeUi {
             ]
             .align_y(Alignment::Center),
         ]
-        .spacing(10);
+        .spacing(8)
+        .height(Length::Fill);
 
         for info in builtin_shaders() {
             let is_active = matches!(
@@ -1617,12 +1643,12 @@ impl LumeUi {
 
             let action_btn = if is_active {
                 button(text("Active").size(11))
-                    .padding([6, 12])
-                    .style(theme::primary_button)
+                    .padding([5, 11])
+                    .style(theme::tab_button(true))
                     .on_press(Message::ApplyShader(info.shader))
             } else {
                 button(text("Apply").size(11))
-                    .padding([6, 12])
+                    .padding([5, 11])
                     .style(theme::tonal_button)
                     .on_press(Message::ApplyShader(info.shader))
             };
@@ -1632,7 +1658,7 @@ impl LumeUi {
                     mini_thumb,
                     column![
                         text(info.name).size(13).color(theme::TEXT_PRIMARY),
-                        text("WGSL · GPU").size(11).color(theme::TEXT_MUTED),
+                        text("WGSL · GPU").size(10).color(theme::TEXT_MUTED),
                     ]
                     .spacing(1)
                     .width(Length::Fill),
@@ -1641,14 +1667,19 @@ impl LumeUi {
                 .spacing(10)
                 .align_y(Alignment::Center),
             )
-            .padding([10, 12])
+            .padding([8, 10])
             .width(Length::Fill)
-            .style(theme::card_style);
+            .style(theme::nested_item_style);
 
             stack = stack.push(item_card);
         }
 
-        stack.into()
+        container(stack)
+            .padding(16)
+            .width(Length::Fill)
+            .height(Length::Fill)
+            .style(theme::card_style)
+            .into()
     }
 
     fn view_engine_detail_card(&self) -> Element<'_, Message> {
@@ -1697,7 +1728,7 @@ impl LumeUi {
         )
         .width(Length::FillPortion(1))
         .padding([9, 10])
-        .style(theme::primary_button)
+        .style(theme::tonal_button)
         .on_press(Message::SyncGnomeBackdropNow);
 
         container(
@@ -1711,21 +1742,23 @@ impl LumeUi {
                 )
                 .size(11)
                 .color(theme::TEXT_MUTED),
-                Space::with_height(6),
+                Space::with_height(4),
                 spec_row("Display", monitors),
                 spec_row(
                     "Speed",
-                    format!("{:.2}x", self.config.performance.playback_speed),
+                    format!("{:.2}x", self.config.performance.playback_speed)
                 ),
                 spec_row("CPU Temp", temp_str),
                 spec_row("Auto-Pause", format!("{rules}/6 rules")),
-                Space::with_height(8),
+                Space::with_height(Length::Fill),
                 row![left_btn, right_btn].spacing(8),
             ]
-            .spacing(6),
+            .spacing(5)
+            .height(Length::Fill),
         )
         .padding(16)
         .width(Length::Fill)
+        .height(Length::Fill)
         .style(theme::card_style)
         .into()
     }
@@ -1786,14 +1819,14 @@ impl LumeUi {
                     row![
                         button(
                             row![
-                                icon(IconKind::Plus, 12.0, theme::ACCENT_DARK),
+                                icon(IconKind::Plus, 12.0, theme::TEXT_PRIMARY),
                                 text("Import files").size(12),
                             ]
                             .spacing(6)
                             .align_y(Alignment::Center),
                         )
                         .padding([8, 16])
-                        .style(theme::primary_button)
+                        .style(theme::tonal_button)
                         .on_press(Message::ImportFiles),
                         button(
                             row![
@@ -1833,14 +1866,17 @@ impl LumeUi {
             } else {
                 filtered
             };
-            self.view_wallpaper_grid(&slice, if compact_overview { 2 } else { 3 })
+            self.view_wallpaper_grid(&slice, 3)
         };
 
-        container(column![header, body].spacing(14))
+        let mut panel = container(column![header, body].spacing(12))
             .padding(16)
             .width(Length::Fill)
-            .style(theme::card_style)
-            .into()
+            .style(theme::card_style);
+        if compact_overview {
+            panel = panel.height(Length::Fill);
+        }
+        panel.into()
     }
 
     fn view_wallpapers(&self) -> Element<'_, Message> {
