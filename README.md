@@ -1,8 +1,12 @@
+<p align="center">
+  <img src="assets/banner.png" alt="LumeRust — Live Wallpaper Engine for Linux" width="100%" />
+</p>
+
 # LumeRust
 
 > Lightweight, modular live wallpaper engine for Linux written in Rust.
 
-**LumeRust** brings the low-resource live wallpaper experience of engines like `frame-rust` and Wallpaper Engine natively to Linux — with a separated background daemon (`lumerustd`), fast CLI (`lumerust`), and pure-Rust desktop GUI + System Tray (`lumerust-ui`).
+**LumeRust** brings the low-resource live wallpaper experience of engines like `frame-rust` and Wallpaper Engine natively to Linux — with a separated background daemon (`lumerustd`), fast CLI (`lumerust`), and pure-Rust Frosted Liquid Glass Studio (`lumerust-ui`).
 
 ## Features
 

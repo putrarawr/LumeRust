@@ -1,6 +1,30 @@
-<svg xmlns="http://www.w3.org/2000/svg" width="128" height="128" viewBox="0 0 128 128" fill="none">
-  <rect x="8" y="8" width="112" height="112" rx="28" fill="#111114" stroke="#2D2D34" stroke-width="2"/>
-  <rect x="28" y="34" width="54" height="44" rx="10" stroke="#767682" stroke-width="4"/>
-  <rect x="46" y="50" width="54" height="44" rx="10" fill="#111114" stroke="#F4F4F6" stroke-width="4.5"/>
-  <circle cx="73" cy="72" r="9" fill="#F4F4F6"/>
+<svg xmlns="http://www.w3.org/2000/svg" width="256" height="256" viewBox="0 0 256 256" fill="none">
+  <defs>
+    <linearGradient id="rim" x1="20" y1="16" x2="236" y2="240" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#FFFFFF" stop-opacity="0.32"/>
+      <stop offset="50%" stop-color="#FFFFFF" stop-opacity="0.06"/>
+      <stop offset="100%" stop-color="#FFFFFF" stop-opacity="0.16"/>
+    </linearGradient>
+    <linearGradient id="l_monolith" x1="64" y1="54" x2="174" y2="198" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#FFFFFF"/>
+      <stop offset="100%" stop-color="#D4D4DE"/>
+    </linearGradient>
+    <linearGradient id="glass_slice" x1="108" y1="56" x2="198" y2="162" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#FFFFFF" stop-opacity="0.46"/>
+      <stop offset="100%" stop-color="#FFFFFF" stop-opacity="0.10"/>
+    </linearGradient>
+  </defs>
+
+  <!-- Obsidian squircle chassis -->
+  <rect x="12" y="12" width="232" height="232" rx="56" fill="#0A0A0D"/>
+  <rect x="13" y="13" width="230" height="230" rx="55" stroke="url(#rim)" stroke-width="2"/>
+
+  <!-- Back optical glass frame (offset top-right) -->
+  <rect x="106" y="56" width="88" height="96" rx="18" fill="url(#glass_slice)" stroke="#FFFFFF" stroke-opacity="0.38" stroke-width="2"/>
+
+  <!-- Foreground crisp 'L' monolith (LumeRust) -->
+  <path d="M66 68C66 60.268 72.268 54 80 54H88C95.732 54 102 60.268 102 68V166H176C183.732 166 190 172.268 190 180V186C190 193.732 183.732 200 176 200H80C72.268 200 66 193.732 66 186V68Z" fill="url(#l_monolith)"/>
+
+  <!-- Optical aperture dot -->
+  <circle cx="150" cy="104" r="10" fill="#FFFFFF"/>
 </svg>

@@ -349,6 +349,11 @@ fn main() -> Result<()> {
         )
         .init();
 
+    if daemon_already_running() {
+        info!("lumerustd is already running on {}, exiting duplicate instance.", socket_path().display());
+        return Ok(());
+    }
+
     let config = Config::load_default().unwrap_or_else(|err| {
         warn!("Failed to load config ({err:#}), using defaults");
         Config::default()
@@ -430,6 +435,27 @@ fn main() -> Result<()> {
     let sock = socket_path();
     let _ = std::fs::remove_file(sock);
     Ok(())
+}
+
+fn daemon_already_running() -> bool {
+    use std::io::{BufRead, BufReader, Write};
+    use std::os::unix::net::UnixStream;
+
+    let path = socket_path();
+    let Ok(mut stream) = UnixStream::connect(&path) else {
+        return false;
+    };
+    let _ = stream.set_read_timeout(Some(Duration::from_millis(250)));
+    let _ = stream.set_write_timeout(Some(Duration::from_millis(250)));
+    let Ok(payload) = serde_json::to_string(&IpcRequest::Status) else {
+        return false;
+    };
+    if stream.write_all(payload.as_bytes()).is_err() || stream.write_all(b"\n").is_err() {
+        return false;
+    }
+    let mut line = String::new();
+    let mut reader = BufReader::new(stream);
+    reader.read_line(&mut line).is_ok() && !line.trim().is_empty()
 }
 
 async fn run_playlist_loop(shared: Arc<RwLock<SharedState>>, proxy: EventLoopProxy<DaemonEvent>) {

@@ -9,6 +9,7 @@ description = "Native pure-Rust Iced GUI Studio for LumeRust"
 
 [dependencies]
 anyhow.workspace = true
+bytemuck.workspace = true
 dirs.workspace = true
 iced = { version = "0.13", features = ["tokio", "image", "canvas"] }
 image.workspace = true

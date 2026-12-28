@@ -27,6 +27,7 @@ pub struct VideoPlayer {
     volume: f32,
     running: Arc<AtomicBool>,
     paused: Arc<AtomicBool>,
+    active_child: Arc<Mutex<Option<Child>>>,
     latest_frame: Arc<Mutex<Option<VideoFrame>>>,
     worker: Option<JoinHandle<()>>,
 }
@@ -47,6 +48,7 @@ impl VideoPlayer {
         let height = target_height.clamp(180, 2160) & !1;
         let running = Arc::new(AtomicBool::new(true));
         let paused = Arc::new(AtomicBool::new(false));
+        let active_child = Arc::new(Mutex::new(None));
         let latest_frame = Arc::new(Mutex::new(None));
 
         let mut player = Self {
@@ -60,6 +62,7 @@ impl VideoPlayer {
             volume: volume.clamp(0.0, 1.0),
             running,
             paused,
+            active_child,
             latest_frame,
             worker: None,
         };
@@ -69,11 +72,16 @@ impl VideoPlayer {
 
     pub fn set_paused(&self, paused: bool) {
         self.paused.store(paused, Ordering::Relaxed);
-        if paused
-            && let Ok(mut slot) = self.latest_frame.lock()
-        {
-            // True idle pause: immediately free buffered 8MB frame from RAM
-            *slot = None;
+        if paused {
+            if let Ok(mut guard) = self.active_child.lock()
+                && let Some(child) = guard.as_mut()
+            {
+                let _ = child.kill();
+            }
+            if let Ok(mut slot) = self.latest_frame.lock() {
+                // True idle pause: immediately free buffered 8MB frame from RAM
+                *slot = None;
+            }
         }
     }
 
@@ -123,6 +131,7 @@ impl VideoPlayer {
         let volume = self.volume;
         let running = Arc::clone(&self.running);
         let paused = Arc::clone(&self.paused);
+        let active_child = Arc::clone(&self.active_child);
         let latest_frame = Arc::clone(&self.latest_frame);
 
         let use_gst = command_exists("gst-launch-1.0");
@@ -131,6 +140,8 @@ impl VideoPlayer {
             anyhow::bail!("Neither `gst-launch-1.0` nor `ffmpeg` is installed for video decoding.");
         }
 
+        // Only attach GStreamer audio sink if the video actually contains an audio track.
+        let attach_audio = !muted && volume > 0.01 && has_audio_stream(&path);
         // Use FFmpeg when custom playback speed != 1.0x (clean setpts support); otherwise prefer GStreamer VA-API
         let prefer_ffmpeg = (speed - 1.0).abs() >= 0.02 && use_ffmpeg;
 
@@ -155,7 +166,7 @@ impl VideoPlayer {
                     }
 
                     let child_res = if !prefer_ffmpeg && use_gst {
-                        spawn_gstreamer(&path, width, height, fps, muted, volume)
+                        spawn_gstreamer(&path, width, height, fps, !attach_audio, volume)
                     } else {
                         spawn_ffmpeg(&path, width, height, fps, speed, hardware_decode)
                     };
@@ -175,9 +186,12 @@ impl VideoPlayer {
                         break;
                     };
 
+                    if let Ok(mut guard) = active_child.lock() {
+                        *guard = Some(child);
+                    }
+
                     while running.load(Ordering::Relaxed) {
                         if paused.load(Ordering::Relaxed) {
-                            let _ = child.kill();
                             break;
                         }
                         if stdout.read_exact(&mut buf).is_err() {
@@ -199,8 +213,12 @@ impl VideoPlayer {
                         }
                     }
 
-                    let _ = child.kill();
-                    let _ = child.wait();
+                    if let Ok(mut guard) = active_child.lock()
+                        && let Some(mut c) = guard.take()
+                    {
+                        let _ = c.kill();
+                        let _ = c.wait();
+                    }
                 }
             })
             .context("Failed to spawn video decoder thread")?;
@@ -211,6 +229,11 @@ impl VideoPlayer {
 
     fn stop_worker(&mut self) {
         self.running.store(false, Ordering::Relaxed);
+        if let Ok(mut guard) = self.active_child.lock()
+            && let Some(child) = guard.as_mut()
+        {
+            let _ = child.kill();
+        }
         if let Some(handle) = self.worker.take() {
             let _ = handle.join();
         }
@@ -221,6 +244,27 @@ impl Drop for VideoPlayer {
     fn drop(&mut self) {
         self.stop_worker();
     }
+}
+
+fn has_audio_stream(path: &Path) -> bool {
+    if !command_exists("ffprobe") {
+        return true;
+    }
+    Command::new("ffprobe")
+        .args([
+            "-v",
+            "error",
+            "-select_streams",
+            "a:0",
+            "-show_entries",
+            "stream=index",
+            "-of",
+            "csv=p=0",
+        ])
+        .arg(path)
+        .output()
+        .map(|out| out.status.success() && !String::from_utf8_lossy(&out.stdout).trim().is_empty())
+        .unwrap_or(true)
 }
 
 fn command_exists(name: &str) -> bool {

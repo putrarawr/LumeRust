@@ -89,6 +89,15 @@ impl ksni::Tray for DaemonTray {
 }
 
 fn launch_studio_ui() {
+    let already_open = Command::new("pgrep")
+        .args(["-x", "lumerust-ui"])
+        .status()
+        .map(|s| s.success())
+        .unwrap_or(false);
+    if already_open {
+        return;
+    }
+
     let mut cmd = if let Ok(exe) = std::env::current_exe()
         && let Some(dir) = exe.parent()
         && dir.join("lumerust-ui").exists()

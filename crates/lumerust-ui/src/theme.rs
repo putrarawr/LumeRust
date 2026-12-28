@@ -8,31 +8,36 @@ pub const RADIUS_CONTROL: f32 = 10.0;
 pub const RADIUS_INNER: f32 = 8.0;
 pub const RADIUS_PILL: f32 = 999.0;
 
-// Borderless Dark Monochrome Tonal Ramp (depth via surface luminance, zero wireframe clutter)
-pub const BG_SHELL: Color = Color::from_rgb(0.039, 0.039, 0.047); // #0A0A0C outer frame + sidebar
-pub const BG_WORKSPACE: Color = Color::from_rgb(0.063, 0.063, 0.075); // #101013 rounded inner canvas
-pub const BG_CARD: Color = Color::from_rgb(0.090, 0.090, 0.106); // #17171B borderless bento card
-pub const BG_CARD_HOVER: Color = Color::from_rgb(0.114, 0.114, 0.133); // #1D1D22 hover lift
-pub const BG_PILL: Color = Color::from_rgb(0.137, 0.137, 0.161); // #232329 soft tonal button
-pub const BG_PILL_HOVER: Color = Color::from_rgb(0.173, 0.173, 0.204); // #2C2C34 pill hover
-pub const BG_INPUT: Color = Color::from_rgb(0.090, 0.090, 0.106); // #17171B borderless input
+// Frosted Liquid Glass Monochrome Palette (translucent layers over WGSL refraction backdrop)
+pub const BG_SHELL: Color = Color::TRANSPARENT;
+pub const BG_WORKSPACE: Color = Color::from_rgba(0.047, 0.047, 0.063, 0.44);
+pub const BG_GLASS_CHROME: Color = Color::from_rgba(0.043, 0.043, 0.059, 0.62);
+pub const BG_CARD: Color = Color::from_rgba(0.075, 0.075, 0.098, 0.78);
+pub const BG_CARD_HOVER: Color = Color::from_rgba(0.110, 0.110, 0.141, 0.84);
+pub const BG_PILL: Color = Color::from_rgba(1.0, 1.0, 1.0, 0.075);
+pub const BG_PILL_HOVER: Color = Color::from_rgba(1.0, 1.0, 1.0, 0.145);
+pub const BG_INPUT: Color = Color::from_rgba(0.075, 0.075, 0.098, 0.82);
 
-pub const TEXT_PRIMARY: Color = Color::from_rgb(0.957, 0.957, 0.969); // #F4F4F7
-pub const TEXT_SECONDARY: Color = Color::from_rgb(0.588, 0.588, 0.635); // #9696A2
-pub const TEXT_MUTED: Color = Color::from_rgb(0.376, 0.376, 0.424); // #60606C
+pub const RIM_SUBTLE: Color = Color::from_rgba(1.0, 1.0, 1.0, 0.075);
+pub const RIM_GLASS: Color = Color::from_rgba(1.0, 1.0, 1.0, 0.13);
+pub const RIM_ACTIVE: Color = Color::from_rgba(1.0, 1.0, 1.0, 0.88);
 
-pub const ACCENT_WHITE: Color = Color::from_rgb(0.973, 0.973, 0.980); // #F8F8FA
+pub const TEXT_PRIMARY: Color = Color::from_rgb(0.961, 0.961, 0.973); // #F5F5F8
+pub const TEXT_SECONDARY: Color = Color::from_rgb(0.620, 0.620, 0.671); // #9E9EAB
+pub const TEXT_MUTED: Color = Color::from_rgb(0.412, 0.412, 0.467); // #696977
+
+pub const ACCENT_WHITE: Color = Color::from_rgb(0.973, 0.973, 0.984); // #F8F8FB
 pub const ACCENT_DARK: Color = Color::from_rgb(0.039, 0.039, 0.047); // #0A0A0C
 
 pub fn monochrome_theme() -> Theme {
     Theme::custom(
-        "LumeRust Tonal Monochrome".to_string(),
+        "LumeRust Frosted Liquid Glass".to_string(),
         iced::theme::Palette {
-            background: BG_SHELL,
+            background: Color::TRANSPARENT,
             text: TEXT_PRIMARY,
             primary: ACCENT_WHITE,
-            success: Color::from_rgb(0.86, 0.86, 0.90),
-            danger: Color::from_rgb(0.76, 0.76, 0.80),
+            success: Color::from_rgb(0.88, 0.88, 0.92),
+            danger: Color::from_rgb(0.78, 0.78, 0.82),
         },
     )
 }
@@ -45,10 +50,26 @@ fn no_border(radius: f32) -> Border {
     }
 }
 
+fn glass_border(radius: f32, color: Color) -> Border {
+    Border {
+        color,
+        width: 1.0,
+        radius: radius.into(),
+    }
+}
+
 pub fn shell_style(_theme: &Theme) -> container::Style {
     container::Style {
         background: Some(Background::Color(BG_SHELL)),
-        border: no_border(0.0),
+        border: glass_border(RADIUS_WORKSPACE, RIM_GLASS),
+        ..Default::default()
+    }
+}
+
+pub fn glass_chrome_style(_theme: &Theme) -> container::Style {
+    container::Style {
+        background: Some(Background::Color(BG_GLASS_CHROME)),
+        border: glass_border(RADIUS, RIM_GLASS),
         ..Default::default()
     }
 }
@@ -56,7 +77,7 @@ pub fn shell_style(_theme: &Theme) -> container::Style {
 pub fn workspace_style(_theme: &Theme) -> container::Style {
     container::Style {
         background: Some(Background::Color(BG_WORKSPACE)),
-        border: no_border(RADIUS_WORKSPACE),
+        border: glass_border(RADIUS_WORKSPACE, RIM_SUBTLE),
         ..Default::default()
     }
 }
@@ -64,39 +85,39 @@ pub fn workspace_style(_theme: &Theme) -> container::Style {
 pub fn card_style(_theme: &Theme) -> container::Style {
     container::Style {
         background: Some(Background::Color(BG_CARD)),
-        border: no_border(RADIUS),
+        border: glass_border(RADIUS, RIM_SUBTLE),
         ..Default::default()
     }
 }
 
 pub fn spotlight_card_style(_theme: &Theme) -> container::Style {
     container::Style {
-        background: Some(Background::Color(Color::from_rgb(0.075, 0.075, 0.090))),
-        border: no_border(RADIUS),
+        background: Some(Background::Color(Color::from_rgba(0.063, 0.063, 0.082, 0.72))),
+        border: glass_border(RADIUS, RIM_GLASS),
         ..Default::default()
     }
 }
 
 pub fn dropzone_style(_theme: &Theme) -> container::Style {
     container::Style {
-        background: Some(Background::Color(Color::from_rgb(0.078, 0.078, 0.094))),
-        border: no_border(RADIUS),
+        background: Some(Background::Color(Color::from_rgba(0.070, 0.070, 0.090, 0.65))),
+        border: glass_border(RADIUS, RIM_GLASS),
         ..Default::default()
     }
 }
 
 pub fn notice_style(_theme: &Theme) -> container::Style {
     container::Style {
-        background: Some(Background::Color(BG_CARD_HOVER)),
-        border: no_border(RADIUS),
+        background: Some(Background::Color(Color::from_rgba(0.110, 0.110, 0.141, 0.90))),
+        border: glass_border(RADIUS, RIM_GLASS),
         ..Default::default()
     }
 }
 
 pub fn thumb_frame_style(_theme: &Theme) -> container::Style {
     container::Style {
-        background: Some(Background::Color(BG_WORKSPACE)),
-        border: no_border(RADIUS_INNER),
+        background: Some(Background::Color(Color::from_rgba(0.043, 0.043, 0.055, 0.85))),
+        border: glass_border(RADIUS_INNER, RIM_SUBTLE),
         ..Default::default()
     }
 }
@@ -112,12 +133,12 @@ pub fn white_pill_badge(_theme: &Theme) -> container::Style {
 pub fn subtle_pill_badge(_theme: &Theme) -> container::Style {
     container::Style {
         background: Some(Background::Color(BG_PILL)),
-        border: no_border(RADIUS_PILL),
+        border: glass_border(RADIUS_PILL, RIM_SUBTLE),
         ..Default::default()
     }
 }
 
-/// Crisp white borderless primary CTA (used sparingly for the main action).
+/// Crisp white primary CTA (used sparingly for the main focal action).
 pub fn primary_button(_theme: &Theme, status: button::Status) -> button::Style {
     let bg = match status {
         button::Status::Hovered => Color::WHITE,
@@ -138,13 +159,13 @@ pub fn primary_button(_theme: &Theme, status: button::Status) -> button::Style {
     }
 }
 
-/// Soft borderless tonal pill button (like Withdraw / Trade / Transfer in reference).
+/// Translucent frosted glass pill button.
 pub fn tonal_button(_theme: &Theme, status: button::Status) -> button::Style {
-    let bg = match status {
-        button::Status::Hovered => BG_PILL_HOVER,
-        button::Status::Pressed => BG_CARD,
-        button::Status::Disabled => BG_CARD,
-        button::Status::Active => BG_PILL,
+    let (bg, rim) = match status {
+        button::Status::Hovered => (BG_PILL_HOVER, RIM_GLASS),
+        button::Status::Pressed => (BG_CARD, RIM_SUBTLE),
+        button::Status::Disabled => (Color::from_rgba(1.0, 1.0, 1.0, 0.03), Color::TRANSPARENT),
+        button::Status::Active => (BG_PILL, RIM_SUBTLE),
     };
     button::Style {
         background: Some(Background::Color(bg)),
@@ -153,15 +174,15 @@ pub fn tonal_button(_theme: &Theme, status: button::Status) -> button::Style {
         } else {
             TEXT_PRIMARY
         },
-        border: no_border(RADIUS_CONTROL),
+        border: glass_border(RADIUS_CONTROL, rim),
         ..Default::default()
     }
 }
 
-/// Completely borderless quiet text button.
+/// Completely quiet glass text button.
 pub fn ghost_button(_theme: &Theme, status: button::Status) -> button::Style {
     let (bg, text_col) = match status {
-        button::Status::Hovered => (BG_CARD_HOVER, TEXT_PRIMARY),
+        button::Status::Hovered => (BG_PILL, TEXT_PRIMARY),
         button::Status::Pressed => (BG_CARD, TEXT_PRIMARY),
         button::Status::Disabled => (Color::TRANSPARENT, TEXT_MUTED),
         button::Status::Active => (Color::TRANSPARENT, TEXT_SECONDARY),
@@ -174,77 +195,83 @@ pub fn ghost_button(_theme: &Theme, status: button::Status) -> button::Style {
     }
 }
 
-/// Borderless inline tab pill (soft fill when active, clean text when inactive).
+/// Frosted inline tab pill.
 pub fn tab_button(active: bool) -> impl Fn(&Theme, button::Status) -> button::Style {
     move |_theme, status| {
-        let (bg, text_col) = if active {
-            (BG_PILL, TEXT_PRIMARY)
+        let (bg, text_col, rim) = if active {
+            (BG_PILL_HOVER, TEXT_PRIMARY, RIM_GLASS)
         } else {
             match status {
-                button::Status::Hovered => (BG_CARD_HOVER, TEXT_PRIMARY),
-                _ => (Color::TRANSPARENT, TEXT_MUTED),
+                button::Status::Hovered => (BG_PILL, TEXT_PRIMARY, Color::TRANSPARENT),
+                _ => (Color::TRANSPARENT, TEXT_MUTED, Color::TRANSPARENT),
             }
         };
         button::Style {
             background: Some(Background::Color(bg)),
             text_color: text_col,
-            border: no_border(RADIUS_INNER),
+            border: glass_border(RADIUS_INNER, rim),
             ..Default::default()
         }
     }
 }
 
-/// Borderless sidebar navigation item.
+/// Frosted sidebar navigation item.
 pub fn nav_button(active: bool) -> impl Fn(&Theme, button::Status) -> button::Style {
     move |_theme, status| {
-        let (bg, text_col) = if active {
-            (BG_CARD_HOVER, TEXT_PRIMARY)
+        let (bg, text_col, rim) = if active {
+            (BG_PILL_HOVER, TEXT_PRIMARY, RIM_GLASS)
         } else {
             match status {
-                button::Status::Hovered => (BG_CARD, TEXT_PRIMARY),
-                _ => (Color::TRANSPARENT, TEXT_SECONDARY),
+                button::Status::Hovered => (BG_PILL, TEXT_PRIMARY, RIM_SUBTLE),
+                _ => (Color::TRANSPARENT, TEXT_SECONDARY, Color::TRANSPARENT),
             }
         };
         button::Style {
             background: Some(Background::Color(bg)),
             text_color: text_col,
-            border: no_border(RADIUS_CONTROL),
+            border: glass_border(RADIUS_CONTROL, rim),
             ..Default::default()
         }
     }
 }
 
-/// Compact borderless square icon button (`+`, `×`).
+/// Compact square glass icon button (`+`, `×`).
 pub fn icon_button(_theme: &Theme, status: button::Status) -> button::Style {
-    let (bg, text_col) = match status {
-        button::Status::Hovered => (BG_PILL_HOVER, TEXT_PRIMARY),
-        button::Status::Pressed => (BG_WORKSPACE, TEXT_PRIMARY),
-        _ => (BG_PILL, TEXT_SECONDARY),
+    let (bg, text_col, rim) = match status {
+        button::Status::Hovered => (BG_PILL_HOVER, TEXT_PRIMARY, RIM_GLASS),
+        button::Status::Pressed => (BG_CARD, TEXT_PRIMARY, RIM_SUBTLE),
+        _ => (BG_PILL, TEXT_SECONDARY, RIM_SUBTLE),
     };
     button::Style {
         background: Some(Background::Color(bg)),
         text_color: text_col,
-        border: no_border(RADIUS_INNER),
+        border: glass_border(RADIUS_INNER, rim),
         ..Default::default()
     }
 }
 
-/// Clickable wallpaper tile: borderless by default, clean 1.5px white selection ring ONLY when active.
+/// Clickable wallpaper tile with frosted rim; crisp white selection ring when active.
 pub fn tile_button(active: bool) -> impl Fn(&Theme, button::Status) -> button::Style {
     move |_theme, status| {
         let bg = match status {
             button::Status::Hovered => BG_CARD_HOVER,
             button::Status::Pressed => BG_WORKSPACE,
-            _ => if active { BG_CARD_HOVER } else { Color::from_rgb(0.078, 0.078, 0.094) },
+            _ => {
+                if active {
+                    BG_CARD_HOVER
+                } else {
+                    BG_CARD
+                }
+            }
         };
         let border = if active {
             Border {
-                color: ACCENT_WHITE,
+                color: RIM_ACTIVE,
                 width: 1.5,
                 radius: RADIUS.into(),
             }
         } else {
-            no_border(RADIUS)
+            glass_border(RADIUS, RIM_SUBTLE)
         };
         button::Style {
             background: Some(Background::Color(bg)),

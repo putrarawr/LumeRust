@@ -30,6 +30,82 @@ pub fn icon<'a, Message: 'a>(kind: IconKind, size: f32, color: Color) -> Element
         .into()
 }
 
+struct BrandMark;
+
+pub fn brand_logo_mark<'a, Message: 'a>(size: f32) -> Element<'a, Message> {
+    Canvas::new(BrandMark)
+        .width(Length::Fixed(size))
+        .height(Length::Fixed(size))
+        .into()
+}
+
+impl<Message> canvas::Program<Message> for BrandMark {
+    type State = ();
+
+    fn draw(
+        &self,
+        _state: &Self::State,
+        renderer: &Renderer,
+        _theme: &Theme,
+        bounds: Rectangle,
+        _cursor: mouse::Cursor,
+    ) -> Vec<Geometry> {
+        let mut frame = canvas::Frame::new(renderer, bounds.size());
+        let s = bounds.width.min(bounds.height);
+        let p = |x: f32, y: f32| Point::new(x * s, y * s);
+
+        // Squircle chassis
+        let bg = Path::rounded_rectangle(
+            p(0.04, 0.04),
+            Size::new(0.92 * s, 0.92 * s),
+            (0.22 * s).into(),
+        );
+        frame.fill(&bg, Color::from_rgba(0.05, 0.05, 0.07, 0.95));
+        frame.stroke(
+            &bg,
+            Stroke::default()
+                .with_width(1.2)
+                .with_color(Color::from_rgba(1.0, 1.0, 1.0, 0.22)),
+        );
+
+        // Frosted glass optical frame (top-right)
+        let glass = Path::rounded_rectangle(
+            p(0.42, 0.21),
+            Size::new(0.35 * s, 0.39 * s),
+            (0.08 * s).into(),
+        );
+        frame.fill(&glass, Color::from_rgba(1.0, 1.0, 1.0, 0.16));
+        frame.stroke(
+            &glass,
+            Stroke::default()
+                .with_width(1.2)
+                .with_color(Color::from_rgba(1.0, 1.0, 1.0, 0.42)),
+        );
+
+        // Crisp 'L' monolith
+        let l_bar_v = Path::rounded_rectangle(
+            p(0.25, 0.21),
+            Size::new(0.145 * s, 0.57 * s),
+            (0.055 * s).into(),
+        );
+        let l_bar_h = Path::rounded_rectangle(
+            p(0.25, 0.645),
+            Size::new(0.50 * s, 0.135 * s),
+            (0.055 * s).into(),
+        );
+        frame.fill(&l_bar_v, Color::from_rgb(0.96, 0.96, 0.98));
+        frame.fill(&l_bar_h, Color::from_rgb(0.96, 0.96, 0.98));
+
+        // Optical focal dot
+        frame.fill(
+            &Path::circle(p(0.595, 0.405), 0.045 * s),
+            Color::WHITE,
+        );
+
+        vec![frame.into_geometry()]
+    }
+}
+
 impl<Message> canvas::Program<Message> for VectorIcon {
     type State = ();
 

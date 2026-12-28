@@ -2195,6 +2195,7 @@ name = "lumerust-ui"
 version = "0.2.0"
 dependencies = [
  "anyhow",
+ "bytemuck",
  "dirs 6.0.0",
  "iced",
  "image 0.25.10",

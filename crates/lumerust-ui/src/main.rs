@@ -1,4 +1,5 @@
 mod chart;
+mod glass_shader;
 mod icons;
 mod library;
 mod theme;
@@ -6,12 +7,13 @@ mod thumbs;
 mod updater;
 
 use chart::telemetry_chart;
+use glass_shader::liquid_glass_backdrop;
 use iced::widget::{
-    Space, button, column, container, image as img_widget, row, scrollable, slider, text,
+    Space, button, column, container, image as img_widget, row, scrollable, slider, stack, text,
     text_input, toggler,
 };
 use iced::{Alignment, ContentFit, Element, Event, Length, Padding, Subscription, Task, window};
-use icons::{IconKind, icon};
+use icons::{IconKind, brand_logo_mark, icon};
 use library::{
     LibraryItem, item_from_source, pick_library_folder, pick_wallpaper_files, scan_folder_once,
     spawn_daemon_process,
@@ -48,6 +50,7 @@ fn main() -> iced::Result {
         size: iced::Size::new(win_w, win_h),
         position: window::Position::Centered,
         min_size: Some(iced::Size::new(860.0, 520.0)),
+        transparent: true,
         icon: thumbs::app_window_icon(),
         platform_specific: window::settings::PlatformSpecific {
             application_id: "lumerust-ui".to_string(),
@@ -169,6 +172,8 @@ enum UpdateState {
 enum Message {
     SelectTab(NavTab),
     SelectMetric(MetricKind),
+    GlassTick,
+    Noop,
     TelemetryTick,
     Refresh,
     StatusLoaded(Result<DaemonStatus, String>),
@@ -267,6 +272,7 @@ struct LumeUi {
     target_monitor: Option<String>,
     toast: Option<String>,
     toast_seq: u64,
+    glass_time: f32,
 }
 
 impl LumeUi {
@@ -305,6 +311,7 @@ impl LumeUi {
             target_monitor: None,
             toast: None,
             toast_seq: 0,
+            glass_time: 0.0,
         };
 
         app.enqueue_missing_thumbnails();
@@ -321,6 +328,7 @@ impl LumeUi {
     }
 
     fn subscription(&self) -> Subscription<Message> {
+        let glass = iced::time::every(Duration::from_millis(33)).map(|_| Message::GlassTick);
         let telemetry = iced::time::every(Duration::from_secs(2)).map(|_| Message::TelemetryTick);
         let dnd = iced::event::listen_with(|event, _status, _id| match event {
             Event::Window(window::Event::FileHovered(_)) => Some(Message::FileHovered),
@@ -328,7 +336,7 @@ impl LumeUi {
             Event::Window(window::Event::FileDropped(path)) => Some(Message::FileDropped(path)),
             _ => None,
         });
-        Subscription::batch([telemetry, dnd])
+        Subscription::batch([glass, telemetry, dnd])
     }
 
     fn show_toast(&mut self, msg: impl Into<String>) -> Task<Message> {
@@ -404,6 +412,12 @@ impl LumeUi {
                 self.active_metric = m;
                 Task::none()
             }
+            Message::GlassTick => {
+                let speed = if self.status.is_some() { 0.033 } else { 0.014 };
+                self.glass_time = (self.glass_time + speed) % 1000.0;
+                Task::none()
+            }
+            Message::Noop => Task::none(),
             Message::TelemetryTick => Task::perform(fetch_status(), Message::StatusLoaded),
             Message::Refresh => {
                 self.bridge_status = check_gnome_bridge_status();
@@ -972,7 +986,7 @@ impl LumeUi {
             async move {
                 let _ = send_req(IpcRequest::SetGrading { grading }).await;
             },
-            |_| Message::TelemetryTick,
+            |_| Message::Noop,
         )
     }
 
@@ -1033,19 +1047,27 @@ impl LumeUi {
             .height(Length::Fill)
             .width(Length::Fill);
 
-        container(shell_row)
+        let foreground = container(shell_row)
             .padding(10)
             .width(Length::Fill)
             .height(Length::Fill)
-            .style(theme::shell_style)
-            .into()
+            .style(theme::shell_style);
+
+        stack![
+            liquid_glass_backdrop(self.glass_time, self.status.is_some()),
+            foreground
+        ]
+        .width(Length::Fill)
+        .height(Length::Fill)
+        .into()
     }
 
     fn view_sidebar(&self) -> Element<'_, Message> {
         let brand = row![
+            brand_logo_mark(28.0),
             column![
-                text("LumeRust").size(16).color(theme::TEXT_PRIMARY),
-                text("Linux Engine").size(11).color(theme::TEXT_MUTED),
+                text("LumeRust").size(15).color(theme::TEXT_PRIMARY),
+                text("Liquid Studio").size(10).color(theme::TEXT_MUTED),
             ]
             .spacing(1),
             Space::with_width(Length::Fill),
@@ -1054,10 +1076,11 @@ impl LumeUi {
                     .size(10)
                     .color(theme::ACCENT_DARK)
             )
-            .padding([3, 8])
+            .padding([3, 7])
             .style(theme::white_pill_badge),
         ]
-        .padding([4, 6])
+        .spacing(9)
+        .padding([4, 4])
         .align_y(Alignment::Center);
 
         let menu_section = column![
@@ -1187,9 +1210,10 @@ impl LumeUi {
             ]
             .height(Length::Fill),
         )
-        .width(196)
+        .width(204)
         .height(Length::Fill)
-        .padding([8, 4])
+        .padding(12)
+        .style(theme::glass_chrome_style)
         .into()
     }
 
@@ -1276,12 +1300,13 @@ impl LumeUi {
             .align_y(Alignment::End),
         )
         .padding(Padding {
-            top: 18.0,
-            right: 24.0,
-            bottom: 12.0,
-            left: 24.0,
+            top: 14.0,
+            right: 20.0,
+            bottom: 14.0,
+            left: 20.0,
         })
-        .width(Length::Fill);
+        .width(Length::Fill)
+        .style(theme::glass_chrome_style);
 
         // Scrollable workspace body
         let mut body = column![].spacing(14);
