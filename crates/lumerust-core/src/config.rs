@@ -106,11 +106,11 @@ impl Default for SmartPauseConfig {
         Self {
             pause_on_fullscreen: true,
             pause_on_maximized: false,
-            pause_on_battery: true,
+            pause_on_battery: false,
             pause_on_power_saver: true,
             pause_on_screen_lock: true,
             pause_on_high_temp: true,
-            max_cpu_temp_c: 75.0,
+            max_cpu_temp_c: 88.0,
         }
     }
 }

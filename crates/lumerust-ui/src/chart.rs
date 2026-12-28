@@ -19,7 +19,7 @@ pub fn telemetry_chart<'a, Message: 'a>(
         active,
     })
     .width(Length::Fill)
-    .height(Length::Fixed(92.0))
+    .height(Length::Fixed(76.0))
     .into()
 }
 

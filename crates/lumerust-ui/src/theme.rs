@@ -10,19 +10,18 @@ pub const RADIUS_PILL: f32 = 999.0;
 
 // Frosted Obsidian Liquid Glass Palette (pure monochrome, specular rims + real Shadow elevation)
 pub const BG_SHELL: Color = Color::TRANSPARENT;
-pub const BG_CARD: Color = Color::from_rgba(0.067, 0.067, 0.086, 0.68);
-pub const BG_CARD_HOVER: Color = Color::from_rgba(0.105, 0.105, 0.133, 0.78);
-pub const BG_PILL: Color = Color::from_rgba(1.0, 1.0, 1.0, 0.085);
-pub const BG_PILL_HOVER: Color = Color::from_rgba(1.0, 1.0, 1.0, 0.165);
-pub const BG_INPUT: Color = Color::from_rgba(0.055, 0.055, 0.072, 0.76);
+pub const BG_CANVAS_BASE: Color = Color::from_rgb(0.032, 0.033, 0.042);
+pub const BG_CARD: Color = Color::from_rgba(0.075, 0.078, 0.098, 0.76);
+pub const BG_PILL: Color = Color::from_rgba(1.0, 1.0, 1.0, 0.095);
+pub const BG_PILL_HOVER: Color = Color::from_rgba(1.0, 1.0, 1.0, 0.175);
 
-pub const RIM_SUBTLE: Color = Color::from_rgba(1.0, 1.0, 1.0, 0.10);
+pub const RIM_SUBTLE: Color = Color::from_rgba(1.0, 1.0, 1.0, 0.105);
 pub const RIM_GLASS: Color = Color::from_rgba(1.0, 1.0, 1.0, 0.17);
 pub const RIM_ACTIVE: Color = Color::from_rgba(1.0, 1.0, 1.0, 0.90);
 
-pub const TEXT_PRIMARY: Color = Color::from_rgb(0.961, 0.961, 0.973); // #F5F5F8
-pub const TEXT_SECONDARY: Color = Color::from_rgb(0.650, 0.650, 0.700); // #A6A6B3
-pub const TEXT_MUTED: Color = Color::from_rgb(0.435, 0.435, 0.490); // #6F6F7D
+pub const TEXT_PRIMARY: Color = Color::from_rgb(0.965, 0.965, 0.978); // #F6F6F9
+pub const TEXT_SECONDARY: Color = Color::from_rgb(0.720, 0.720, 0.775); // #B8B8C6
+pub const TEXT_MUTED: Color = Color::from_rgb(0.550, 0.550, 0.615); // #8C8C9D
 
 pub const ACCENT_WHITE: Color = Color::from_rgb(0.973, 0.973, 0.984); // #F8F8FB
 pub const ACCENT_DARK: Color = Color::from_rgb(0.035, 0.035, 0.047); // #09090C
@@ -31,7 +30,7 @@ pub fn monochrome_theme() -> Theme {
     Theme::custom(
         "LumeRust Frosted Liquid Glass".to_string(),
         iced::theme::Palette {
-            background: Color::TRANSPARENT,
+            background: BG_CANVAS_BASE,
             text: TEXT_PRIMARY,
             primary: ACCENT_WHITE,
             success: Color::from_rgb(0.88, 0.88, 0.92),
@@ -75,8 +74,8 @@ pub fn shell_style(_theme: &Theme) -> container::Style {
 /// Top floating glass header & dock bar (Reference 1 & 2 aesthetic).
 pub fn glass_chrome_style(_theme: &Theme) -> container::Style {
     container::Style {
-        background: Some(Background::Color(Color::from_rgba(0.075, 0.077, 0.095, 0.62))),
-        border: glass_border(RADIUS, Color::from_rgba(1.0, 1.0, 1.0, 0.12)),
+        background: Some(Background::Color(Color::from_rgba(0.072, 0.075, 0.094, 0.74))),
+        border: glass_border(RADIUS, Color::from_rgba(1.0, 1.0, 1.0, 0.13)),
         shadow: glass_shadow(20.0, 0.36),
         ..Default::default()
     }
@@ -85,8 +84,8 @@ pub fn glass_chrome_style(_theme: &Theme) -> container::Style {
 /// Floating pill dock container for the main navigation tabs (Reference 2 `UI Tabs`).
 pub fn dock_tray_style(_theme: &Theme) -> container::Style {
     container::Style {
-        background: Some(Background::Color(Color::from_rgba(0.045, 0.046, 0.058, 0.78))),
-        border: glass_border(RADIUS_PILL, Color::from_rgba(1.0, 1.0, 1.0, 0.10)),
+        background: Some(Background::Color(Color::from_rgba(0.042, 0.044, 0.056, 0.84))),
+        border: glass_border(RADIUS_PILL, Color::from_rgba(1.0, 1.0, 1.0, 0.11)),
         shadow: glass_shadow(16.0, 0.38),
         ..Default::default()
     }
@@ -121,12 +120,12 @@ pub fn workspace_style(_theme: &Theme) -> container::Style {
     }
 }
 
-/// Translucent Frosted Liquid Glass card (soft glass fill, subtle top specular rim, zero wireframe clutter).
+/// Translucent Frosted Liquid Glass card (soft glass fill, subtle specular rim, zero wireframe clutter).
 pub fn card_style(_theme: &Theme) -> container::Style {
     container::Style {
-        background: Some(Background::Color(Color::from_rgba(0.082, 0.084, 0.104, 0.56))),
-        border: glass_border(RADIUS, Color::from_rgba(1.0, 1.0, 1.0, 0.085)),
-        shadow: glass_shadow(22.0, 0.32),
+        background: Some(Background::Color(BG_CARD)),
+        border: glass_border(RADIUS, Color::from_rgba(1.0, 1.0, 1.0, 0.10)),
+        shadow: glass_shadow(22.0, 0.34),
         ..Default::default()
     }
 }

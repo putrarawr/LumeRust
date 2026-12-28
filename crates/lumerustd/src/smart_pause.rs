@@ -8,6 +8,7 @@ use zbus::{Connection, Proxy, interface};
 #[derive(Debug, Default, Clone)]
 pub struct PauseSignals {
     pub manual: bool,
+    pub override_auto: bool,
     pub fullscreen: bool,
     pub maximized: bool,
     pub on_battery: bool,
@@ -25,6 +26,9 @@ impl PauseSignals {
         }
         if cfg.pause_on_screen_lock && self.screen_locked {
             return Some("screen locked");
+        }
+        if self.override_auto {
+            return None;
         }
         if cfg.pause_on_fullscreen && self.fullscreen {
             return Some("fullscreen app");

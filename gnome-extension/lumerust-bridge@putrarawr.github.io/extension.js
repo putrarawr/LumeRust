@@ -153,6 +153,15 @@ const LiveWallpaperClone = GObject.registerClass(
                     mode: Clutter.AnimationMode.EASE_OUT_QUAD,
                 });
 
+                this._backgroundActor?.queue_redraw?.();
+                renderer.queue_redraw?.();
+                GLib.timeout_add(GLib.PRIORITY_DEFAULT, 200, () => {
+                    if (!this._isDisposed) {
+                        this._backgroundActor?.queue_redraw?.();
+                    }
+                    return GLib.SOURCE_REMOVE;
+                });
+
                 this._pollId = 0;
                 return GLib.SOURCE_REMOVE;
             };
@@ -381,18 +390,39 @@ export default class LumeRustBridgeExtension extends Extension {
     _manageIfLumeRust(win) {
         if (!isLumeRustWindow(win) || this._managedWindows.has(win)) return;
 
-        const keepHiddenAndLow = () => {
+        let readyToMinimize = false;
+        const keepLow = () => {
             try {
                 if (win.above) win.unmake_above();
                 win.lower();
-                if (!win.minimized) win.minimize();
+                if (readyToMinimize && !win.minimized) {
+                    win.minimize();
+                }
             } catch (_e) {
                 // Window might be closing
             }
         };
 
         const ids = [];
-        ids.push(win.connect_after('shown', keepHiddenAndLow));
+        const actor = win.get_compositor_private?.();
+        if (actor) {
+            const ffId = actor.connect('first-frame', () => {
+                readyToMinimize = true;
+                keepLow();
+                try {
+                    actor.disconnect(ffId);
+                } catch (_e) {
+                    // Ignore
+                }
+            });
+        }
+        GLib.timeout_add(GLib.PRIORITY_DEFAULT, 350, () => {
+            readyToMinimize = true;
+            keepLow();
+            return GLib.SOURCE_REMOVE;
+        });
+
+        ids.push(win.connect_after('shown', keepLow));
         ids.push(win.connect_after('raised', () => {
             try {
                 win.lower();
@@ -409,7 +439,7 @@ export default class LumeRustBridgeExtension extends Extension {
         }));
         ids.push(win.connect('notify::minimized', () => {
             try {
-                if (!win.minimized) win.minimize();
+                if (readyToMinimize && !win.minimized) win.minimize();
             } catch (_e) {
                 // Ignore
             }
@@ -419,7 +449,7 @@ export default class LumeRustBridgeExtension extends Extension {
         }));
 
         this._managedWindows.set(win, ids);
-        keepHiddenAndLow();
+        keepLow();
     }
 
     _reloadBackgrounds() {

@@ -189,6 +189,7 @@ impl ApplicationHandler<DaemonEvent> for LumeApp {
                                 "Initialized wallpaper surface on monitor '{mon_name}' ({})",
                                 source.label()
                             );
+                            window.request_redraw();
                             self.surfaces.insert(
                                 wid,
                                 MonitorSurface {
@@ -209,7 +210,11 @@ impl ApplicationHandler<DaemonEvent> for LumeApp {
             }
         }
 
+        self.last_frame = Instant::now() - Duration::from_secs(1);
         self.sync_pause_and_audio();
+        for surf in self.surfaces.values() {
+            surf.window.request_redraw();
+        }
     }
 
     fn user_event(&mut self, event_loop: &ActiveEventLoop, event: DaemonEvent) {
@@ -219,6 +224,7 @@ impl ApplicationHandler<DaemonEvent> for LumeApp {
                     let guard = self.shared.read().unwrap_or_else(|e| e.into_inner());
                     (guard.config.performance.clone(), guard.config.audio.clone())
                 };
+                self.last_frame = Instant::now() - Duration::from_secs(1);
                 for surf in self.surfaces.values_mut() {
                     if monitor.as_deref().is_none_or(|m| m == surf.name) {
                         if let Err(err) = surf.renderer.set_source(&source, &perf, &audio) {
@@ -249,6 +255,7 @@ impl ApplicationHandler<DaemonEvent> for LumeApp {
                     .config
                     .performance
                     .clone();
+                self.last_frame = Instant::now() - Duration::from_secs(1);
                 for surf in self.surfaces.values_mut() {
                     surf.renderer.set_playback_params(&perf);
                     surf.window.request_redraw();
@@ -257,6 +264,7 @@ impl ApplicationHandler<DaemonEvent> for LumeApp {
             DaemonEvent::ApplyAudio | DaemonEvent::RefreshPauseState => {
                 self.sync_pause_and_audio();
                 if !self.paused {
+                    self.last_frame = Instant::now() - Duration::from_secs(1);
                     for surf in self.surfaces.values() {
                         surf.window.request_redraw();
                     }
@@ -269,6 +277,7 @@ impl ApplicationHandler<DaemonEvent> for LumeApp {
                     .unwrap_or_else(|e| e.into_inner())
                     .config
                     .clone();
+                self.last_frame = Instant::now() - Duration::from_secs(1);
                 for surf in self.surfaces.values_mut() {
                     surf.renderer.set_grading(cfg.grading);
                     surf.renderer.set_playback_params(&cfg.performance);
@@ -624,7 +633,10 @@ fn handle_ipc_request(
         }
         IpcRequest::Pause => {
             let guard = shared.read().unwrap_or_else(|e| e.into_inner());
-            guard.signals.write().unwrap_or_else(|e| e.into_inner()).manual = true;
+            let mut sig = guard.signals.write().unwrap_or_else(|e| e.into_inner());
+            sig.manual = true;
+            sig.override_auto = false;
+            drop(sig);
             let _ = proxy.send_event(DaemonEvent::RefreshPauseState);
             IpcResponse::Ok {
                 message: "Paused".to_string(),
@@ -632,7 +644,10 @@ fn handle_ipc_request(
         }
         IpcRequest::Resume => {
             let guard = shared.read().unwrap_or_else(|e| e.into_inner());
-            guard.signals.write().unwrap_or_else(|e| e.into_inner()).manual = false;
+            let mut sig = guard.signals.write().unwrap_or_else(|e| e.into_inner());
+            sig.manual = false;
+            sig.override_auto = true;
+            drop(sig);
             let _ = proxy.send_event(DaemonEvent::RefreshPauseState);
             IpcResponse::Ok {
                 message: "Resumed".to_string(),
@@ -640,9 +655,19 @@ fn handle_ipc_request(
         }
         IpcRequest::TogglePause => {
             let guard = shared.read().unwrap_or_else(|e| e.into_inner());
+            let currently_paused = {
+                let sig = guard.signals.read().unwrap_or_else(|e| e.into_inner());
+                sig.effective_pause_reason(&guard.config.smart_pause).is_some()
+            };
             let mut sig = guard.signals.write().unwrap_or_else(|e| e.into_inner());
-            sig.manual = !sig.manual;
-            let paused = sig.manual;
+            if currently_paused {
+                sig.manual = false;
+                sig.override_auto = true;
+            } else {
+                sig.manual = true;
+                sig.override_auto = false;
+            }
+            let paused = !currently_paused;
             drop(sig);
             let _ = proxy.send_event(DaemonEvent::RefreshPauseState);
             IpcResponse::Ok {

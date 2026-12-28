@@ -44,8 +44,7 @@ impl VideoPlayer {
         muted: bool,
         volume: f32,
     ) -> Result<Self> {
-        let width = target_width.clamp(320, 3840) & !1;
-        let height = target_height.clamp(180, 2160) & !1;
+        let (width, height) = probe_scaled_dimensions(path, target_width, target_height);
         let running = Arc::new(AtomicBool::new(true));
         let paused = Arc::new(AtomicBool::new(false));
         let active_child = Arc::new(Mutex::new(None));
@@ -96,8 +95,7 @@ impl VideoPlayer {
     }
 
     pub fn reconfigure_playback(&mut self, width: u32, height: u32, fps: u32, speed: f32) -> Result<()> {
-        let w = width.clamp(320, 3840) & !1;
-        let h = height.clamp(180, 2160) & !1;
+        let (w, h) = probe_scaled_dimensions(&self.path, width, height);
         let f = fps.clamp(5, 60);
         let s = speed.clamp(0.25, 2.0);
         if self.width == w && self.height == h && self.fps == f && (self.playback_speed - s).abs() < 0.01 {
@@ -244,6 +242,44 @@ impl Drop for VideoPlayer {
     fn drop(&mut self) {
         self.stop_worker();
     }
+}
+
+fn probe_scaled_dimensions(path: &Path, max_w: u32, max_h: u32) -> (u32, u32) {
+    let box_w = max_w.clamp(320, 3840);
+    let box_h = max_h.clamp(180, 2160);
+
+    if command_exists("ffprobe")
+        && let Ok(out) = Command::new("ffprobe")
+            .args([
+                "-v",
+                "error",
+                "-select_streams",
+                "v:0",
+                "-show_entries",
+                "stream=width,height",
+                "-of",
+                "csv=p=0:s=x",
+            ])
+            .arg(path)
+            .output()
+        && out.status.success()
+    {
+        let txt = String::from_utf8_lossy(&out.stdout);
+        if let Some((w_str, h_str)) = txt.trim().split_once('x')
+            && let (Ok(nat_w), Ok(nat_h)) = (w_str.parse::<u32>(), h_str.parse::<u32>())
+            && nat_w > 0
+            && nat_h > 0
+        {
+            let scale = (box_w as f32 / nat_w as f32)
+                .min(box_h as f32 / nat_h as f32)
+                .min(1.0);
+            let w = ((nat_w as f32 * scale).round() as u32).clamp(64, 3840) & !1;
+            let h = ((nat_h as f32 * scale).round() as u32).clamp(64, 2160) & !1;
+            return (w.max(64), h.max(64));
+        }
+    }
+
+    (box_w & !1, box_h & !1)
 }
 
 fn has_audio_stream(path: &Path) -> bool {

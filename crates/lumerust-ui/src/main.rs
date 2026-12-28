@@ -1058,15 +1058,13 @@ impl LumeUi {
     fn view_top_dock(&self) -> Element<'_, Message> {
         // Left: Brand mark + Live status pill (clickable to Pause/Resume or Start)
         let status_pill: Element<'_, Message> = if let Some(ref st) = self.status {
-            let mem_str = if st.memory_mb > 0.1 {
-                format!("{:.0} MB", st.memory_mb)
-            } else {
-                "Active".to_string()
-            };
             let (ic, label) = if st.paused {
-                (IconKind::Play, format!("Paused · {mem_str}"))
+                let why = st.pause_reason.as_deref().unwrap_or("Paused");
+                (IconKind::Play, format!("Resume · {why}"))
+            } else if st.memory_mb > 0.1 {
+                (IconKind::Pause, format!("Live · {:.0} MB", st.memory_mb))
             } else {
-                (IconKind::Pause, format!("Live · {mem_str}"))
+                (IconKind::Pause, "Live".to_string())
             };
             button(
                 row![
@@ -1097,7 +1095,7 @@ impl LumeUi {
         };
 
         let brand_group = row![
-            brand_logo_mark(28.0),
+            brand_logo_mark(26.0),
             column![
                 text("LumeRust").size(14).color(theme::TEXT_PRIMARY),
                 text(format!("v{CURRENT_VERSION}"))
@@ -1105,10 +1103,10 @@ impl LumeUi {
                     .color(theme::TEXT_MUTED),
             ]
             .spacing(0),
-            Space::with_width(4),
+            Space::with_width(2),
             status_pill,
         ]
-        .spacing(8)
+        .spacing(7)
         .align_y(Alignment::Center);
 
         // Center: Reference-2 Floating Liquid Glass Tab Dock
@@ -1120,19 +1118,19 @@ impl LumeUi {
                 self.dock_tab_btn("Playlist", IconKind::Playlist, NavTab::Playlist),
                 self.dock_tab_btn("Settings", IconKind::Settings, NavTab::Settings),
             ]
-            .spacing(4)
+            .spacing(2)
             .align_y(Alignment::Center),
         )
-        .padding([4, 6])
+        .padding([3, 5])
         .style(theme::dock_tray_style);
 
-        // Right: Search + Refresh + Primary Import CTA
+        // Right: Search + Refresh + Primary Import CTA (fixed width so "+ Import" never wraps!)
         let actions = row![
             text_input("Search", &self.search_query)
                 .on_input(Message::SearchChanged)
-                .padding([7, 13])
+                .padding([7, 12])
                 .style(theme::mono_input)
-                .width(140),
+                .width(Length::Fixed(108.0)),
             button(icon(IconKind::Refresh, 13.0, theme::TEXT_SECONDARY))
                 .padding([8, 10])
                 .style(theme::tonal_button)
@@ -1146,6 +1144,7 @@ impl LumeUi {
                 .align_y(Alignment::Center),
             )
             .padding([7, 14])
+            .width(Length::Shrink)
             .style(theme::primary_button)
             .on_press(Message::ImportFiles),
         ]
@@ -1160,10 +1159,11 @@ impl LumeUi {
                 Space::with_width(Length::Fill),
                 actions,
             ]
+            .spacing(8)
             .align_y(Alignment::Center)
             .width(Length::Fill),
         )
-        .padding([10, 14])
+        .padding([9, 12])
         .width(Length::Fill)
         .style(theme::glass_chrome_style)
         .into()
@@ -1183,15 +1183,15 @@ impl LumeUi {
         };
         button(
             column![
-                row![icon(ic, 13.0, ic_col), text(label).size(12)]
-                    .spacing(6)
+                row![icon(ic, 12.0, ic_col), text(label).size(12)]
+                    .spacing(5)
                     .align_y(Alignment::Center),
                 container(Space::new(14, 2)).style(theme::dock_dot_style(active)),
             ]
             .spacing(3)
             .align_x(Alignment::Center),
         )
-        .padding([6, 12])
+        .padding([6, 10])
         .style(theme::dock_tab_button(active))
         .on_press(Message::SelectTab(tab))
         .into()
@@ -1201,7 +1201,7 @@ impl LumeUi {
         let glide_top = (1.0 - ease) * 14.0;
 
         // Scrollable workspace body
-        let mut body = column![].spacing(14);
+        let mut body = column![].spacing(12);
 
         if self.drag_hovering {
             body = body.push(
@@ -1378,23 +1378,23 @@ impl LumeUi {
         let top_row = row![
             container(self.view_hero_stage_card())
                 .width(Length::FillPortion(4))
-                .height(Length::Fixed(272.0)),
+                .height(Length::Fixed(252.0)),
             container(self.view_telemetry_chart_card())
                 .width(Length::FillPortion(5))
-                .height(Length::Fixed(272.0)),
+                .height(Length::Fixed(252.0)),
             container(self.view_quick_shaders_rail())
                 .width(Length::FillPortion(4))
-                .height(Length::Fixed(272.0)),
+                .height(Length::Fixed(252.0)),
         ]
         .spacing(12);
 
         let bottom_row = row![
             container(self.view_collection_panel(true))
                 .width(Length::FillPortion(9))
-                .height(Length::Fixed(226.0)),
+                .height(Length::Fixed(212.0)),
             container(self.view_engine_detail_card())
                 .width(Length::FillPortion(4))
-                .height(Length::Fixed(226.0)),
+                .height(Length::Fixed(212.0)),
         ]
         .spacing(12);
 
@@ -1413,12 +1413,12 @@ impl LumeUi {
                     .content_fit(ContentFit::Cover),
             )
             .width(Length::Fill)
-            .height(106)
+            .height(92)
             .style(theme::thumb_frame_style)
             .clip(true)
             .into()
         } else {
-            container(Space::new(Length::Fill, 106))
+            container(Space::new(Length::Fill, 92))
                 .style(theme::thumb_frame_style)
                 .into()
         };

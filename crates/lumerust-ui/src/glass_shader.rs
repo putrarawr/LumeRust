@@ -143,7 +143,7 @@ impl Primitive for GlassPrimitive {
                     entry_point: "fs_main",
                     targets: &[Some(wgpu::ColorTargetState {
                         format,
-                        blend: Some(wgpu::BlendState::ALPHA_BLENDING),
+                        blend: Some(wgpu::BlendState::REPLACE),
                         write_mask: wgpu::ColorWrites::ALL,
                     })],
                 }),
@@ -265,11 +265,9 @@ fn hash12(p: vec2<f32>) -> f32 {
     return fract((p3.x + p3.y) * p3.z);
 }
 
-fn orb_refract(uv: vec2<f32>, center: vec2<f32>, radius: f32, aspect: vec2<f32>) -> f32 {
-    let d = length((uv - center) * aspect);
-    let body = smoothstep(radius, radius * 0.18, d);
-    let rim = exp(-abs(d - radius * 0.72) * 18.0) * 0.45;
-    return body * 0.35 + rim;
+fn soft_fold(uv: vec2<f32>, center: vec2<f32>, scale: vec2<f32>) -> f32 {
+    let d = length((uv - center) * scale);
+    return exp(-d * d * 2.6);
 }
 
 @fragment
@@ -278,36 +276,36 @@ fn fs_main(in: VsOut) -> @location(0) vec4<f32> {
     let t = u.time;
     let aspect = vec2<f32>(u.resolution.x / max(u.resolution.y, 1.0), 1.0);
 
-    // Rich deep obsidian studio base (opaque so desktop text never bleeds through)
-    var base = mix(vec3<f32>(0.032, 0.033, 0.040), vec3<f32>(0.062, 0.064, 0.078), 1.0 - uv.y * 0.85);
+    // Rich deep graphite-obsidian studio base
+    var base = mix(vec3<f32>(0.032, 0.033, 0.042), vec3<f32>(0.056, 0.058, 0.072), 1.0 - uv.y * 0.85);
 
-    // Soft frosted optical glass light volumes (like Reference 1's diffused frosted surface)
-    let orb1_c = vec2<f32>(0.18 + sin(t * 0.14) * 0.03, 0.22 + cos(t * 0.11) * 0.03);
-    let orb2_c = vec2<f32>(0.82 + cos(t * 0.12) * 0.04, 0.72 + sin(t * 0.15) * 0.03);
-    let orb3_c = vec2<f32>(0.52 + sin(t * 0.09) * 0.03, 0.14 + cos(t * 0.13) * 0.02);
+    // Broad, seamless frosted optical diffusion volumes (zero circular ring halos)
+    let p1 = vec2<f32>(0.18 + sin(t * 0.14) * 0.04, 0.20 + cos(t * 0.11) * 0.03);
+    let p2 = vec2<f32>(0.84 + cos(t * 0.12) * 0.04, 0.74 + sin(t * 0.15) * 0.03);
+    let p3 = vec2<f32>(0.50 + sin(t * 0.09) * 0.05, 0.12 + cos(t * 0.12) * 0.03);
 
-    let o1 = orb_refract(uv, orb1_c, 0.42, aspect);
-    let o2 = orb_refract(uv, orb2_c, 0.48, aspect);
-    let o3 = orb_refract(uv, orb3_c, 0.34, aspect);
+    let g1 = soft_fold(uv, p1, vec2<f32>(1.45, 1.75));
+    let g2 = soft_fold(uv, p2, vec2<f32>(1.25, 1.55));
+    let g3 = soft_fold(uv, p3, vec2<f32>(1.80, 2.20));
 
-    // Smooth curved frosted glass caustic
-    let wave = sin(uv.x * 3.6 + t * 0.22 + cos(uv.y * 2.8 - t * 0.17));
-    let ribbon = pow(0.5 + 0.5 * wave, 4.0);
+    // Curved frosted glass light wave
+    let wave = sin(uv.x * 3.2 + uv.y * 1.4 + t * 0.20 + cos(uv.y * 2.4 - t * 0.15));
+    let ribbon = pow(0.5 + 0.5 * wave, 3.5);
 
-    // Diagonal optical glass reflection sweep (reacts smoothly on tab switch)
-    let sweep_pos = 0.76 + sin(t * 0.12) * 0.03 - u.pulse * 0.14;
-    let diag = exp(-abs((uv.x * 0.72 + uv.y * 0.48) - sweep_pos) * 7.5);
+    // Architectural diagonal glass reflection sweep (reacts gently on tab transition)
+    let sweep_pos = 0.74 + sin(t * 0.12) * 0.03 - u.pulse * 0.15;
+    let diag = exp(-abs((uv.x * 0.70 + uv.y * 0.46) - sweep_pos) * 5.8);
 
     // Cursor-reactive optical lens sheen
     let d_cursor = length((uv - u.cursor) * aspect);
-    let lens = exp(-d_cursor * 2.4) * 0.095;
+    let lens = exp(-d_cursor * 2.4) * 0.085;
 
-    let lum = (o1 * 0.22 + o2 * 0.20 + o3 * 0.16 + ribbon * 0.055 + diag * (0.075 + u.pulse * 0.06) + lens) * u.intensity;
+    let lum = (g1 * 0.11 + g2 * 0.10 + g3 * 0.075 + ribbon * 0.045 + diag * (0.060 + u.pulse * 0.055) + lens) * u.intensity;
     var col = base + vec3<f32>(lum);
 
-    // Subtle vignette for studio focus
-    let vig = smoothstep(1.15, 0.25, length((uv - vec2<f32>(0.5, 0.48)) * aspect));
-    col = col * mix(0.76, 1.0, vig);
+    // Subtle studio vignette
+    let vig = smoothstep(1.25, 0.25, length((uv - vec2<f32>(0.5, 0.48)) * aspect));
+    col = col * mix(0.78, 1.0, vig);
 
     // Micro-frost dithering (eliminates 8-bit gradient banding)
     let grain = (hash12(in.pos.xy) - 0.5) * 0.008;
