@@ -75,28 +75,6 @@ enum NavTab {
     Settings,
 }
 
-impl NavTab {
-    fn breadcrumb(&self) -> &'static str {
-        match self {
-            Self::Overview => "Dashboard",
-            Self::Wallpapers => "Wallpapers",
-            Self::Shaders => "Shaders",
-            Self::Playlist => "Playlist",
-            Self::Settings => "Settings",
-        }
-    }
-
-    fn headline(&self) -> &'static str {
-        match self {
-            Self::Overview => "Wallpaper Studio",
-            Self::Wallpapers => "My Wallpapers",
-            Self::Shaders => "GPU Shaders",
-            Self::Playlist => "Auto-Rotate Playlist",
-            Self::Settings => "Engine Settings",
-        }
-    }
-}
-
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum MetricKind {
     Ram,
@@ -273,6 +251,7 @@ struct LumeUi {
     toast: Option<String>,
     toast_seq: u64,
     glass_time: f32,
+    tab_anim: f32,
 }
 
 impl LumeUi {
@@ -312,6 +291,7 @@ impl LumeUi {
             toast: None,
             toast_seq: 0,
             glass_time: 0.0,
+            tab_anim: 1.0,
         };
 
         app.enqueue_missing_thumbnails();
@@ -328,7 +308,8 @@ impl LumeUi {
     }
 
     fn subscription(&self) -> Subscription<Message> {
-        let glass = iced::time::every(Duration::from_millis(33)).map(|_| Message::GlassTick);
+        let tick_ms = if self.tab_anim < 1.0 { 16 } else { 33 };
+        let glass = iced::time::every(Duration::from_millis(tick_ms)).map(|_| Message::GlassTick);
         let telemetry = iced::time::every(Duration::from_secs(2)).map(|_| Message::TelemetryTick);
         let dnd = iced::event::listen_with(|event, _status, _id| match event {
             Event::Window(window::Event::FileHovered(_)) => Some(Message::FileHovered),
@@ -405,7 +386,10 @@ impl LumeUi {
     fn update(&mut self, message: Message) -> Task<Message> {
         match message {
             Message::SelectTab(tab) => {
-                self.active_tab = tab;
+                if self.active_tab != tab {
+                    self.active_tab = tab;
+                    self.tab_anim = 0.0;
+                }
                 Task::none()
             }
             Message::SelectMetric(m) => {
@@ -413,8 +397,11 @@ impl LumeUi {
                 Task::none()
             }
             Message::GlassTick => {
-                let speed = if self.status.is_some() { 0.033 } else { 0.014 };
+                let speed = if self.status.is_some() { 0.033 } else { 0.015 };
                 self.glass_time = (self.glass_time + speed) % 1000.0;
+                if self.tab_anim < 1.0 {
+                    self.tab_anim = (self.tab_anim + 0.09).min(1.0);
+                }
                 Task::none()
             }
             Message::Noop => Task::none(),
@@ -1042,19 +1029,25 @@ impl LumeUi {
     }
 
     fn view(&self) -> Element<'_, Message> {
-        let shell_row = row![self.view_sidebar(), self.view_workspace()]
-            .spacing(10)
-            .height(Length::Fill)
-            .width(Length::Fill);
+        let ease = 1.0 - (1.0 - self.tab_anim).powi(3);
+        let pulse = (self.tab_anim * std::f32::consts::PI).sin();
 
-        let foreground = container(shell_row)
-            .padding(10)
+        let shell_col = column![
+            self.view_top_dock(),
+            self.view_workspace(ease),
+        ]
+        .spacing(12)
+        .height(Length::Fill)
+        .width(Length::Fill);
+
+        let foreground = container(shell_col)
+            .padding(14)
             .width(Length::Fill)
             .height(Length::Fill)
             .style(theme::shell_style);
 
         stack![
-            liquid_glass_backdrop(self.glass_time, self.status.is_some()),
+            liquid_glass_backdrop(self.glass_time, self.status.is_some(), pulse),
             foreground
         ]
         .width(Length::Fill)
@@ -1062,167 +1055,125 @@ impl LumeUi {
         .into()
     }
 
-    fn view_sidebar(&self) -> Element<'_, Message> {
-        let brand = row![
-            brand_logo_mark(28.0),
-            column![
-                text("LumeRust").size(15).color(theme::TEXT_PRIMARY),
-                text("Liquid Studio").size(10).color(theme::TEXT_MUTED),
-            ]
-            .spacing(1),
-            Space::with_width(Length::Fill),
-            container(
-                text(format!("v{CURRENT_VERSION}"))
-                    .size(10)
-                    .color(theme::ACCENT_DARK)
-            )
-            .padding([3, 7])
-            .style(theme::white_pill_badge),
-        ]
-        .spacing(9)
-        .padding([4, 4])
-        .align_y(Alignment::Center);
-
-        let menu_section = column![
-            container(text("Menu").size(11).color(theme::TEXT_MUTED)).padding([0, 10]),
-            Space::with_height(4),
-            self.nav_btn("Dashboard", IconKind::Dashboard, NavTab::Overview, None),
-            self.nav_btn(
-                "Wallpapers",
-                IconKind::Wallpapers,
-                NavTab::Wallpapers,
-                (!self.library_items.is_empty()).then_some(self.library_items.len()),
-            ),
-            self.nav_btn(
-                "Shaders",
-                IconKind::Shaders,
-                NavTab::Shaders,
-                Some(builtin_shaders().len()),
-            ),
-            self.nav_btn(
-                "Playlist",
-                IconKind::Playlist,
-                NavTab::Playlist,
-                (!self.config.playlist.items.is_empty())
-                    .then_some(self.config.playlist.items.len()),
-            ),
-        ]
-        .spacing(4);
-
-        let system_section = column![
-            container(text("System").size(11).color(theme::TEXT_MUTED)).padding([0, 10]),
-            Space::with_height(4),
-            self.nav_btn("Settings", IconKind::Settings, NavTab::Settings, None),
-        ]
-        .spacing(4);
-
-        let spotlight = if let Some(ref st) = self.status {
+    fn view_top_dock(&self) -> Element<'_, Message> {
+        // Left: Brand mark + Live status pill (clickable to Pause/Resume or Start)
+        let status_pill: Element<'_, Message> = if let Some(ref st) = self.status {
             let mem_str = if st.memory_mb > 0.1 {
-                format!("{:.1} MB", st.memory_mb)
+                format!("{:.0} MB", st.memory_mb)
             } else {
                 "Active".to_string()
             };
-            let btn_icon = if st.paused {
-                IconKind::Play
+            let (ic, label) = if st.paused {
+                (IconKind::Play, format!("Paused · {mem_str}"))
             } else {
-                IconKind::Pause
+                (IconKind::Pause, format!("Live · {mem_str}"))
             };
-            container(
-                column![
-                    row![
-                        text(if st.paused { "Paused" } else { "Live" })
-                            .size(12)
-                            .color(theme::TEXT_PRIMARY),
-                        Space::with_width(Length::Fill),
-                        container(text(mem_str).size(10).color(theme::ACCENT_DARK))
-                            .padding([2, 7])
-                            .style(theme::white_pill_badge),
-                    ]
-                    .align_y(Alignment::Center),
-                    text(format!("{} · tray active", st.backend))
-                        .size(10)
-                        .color(theme::TEXT_MUTED),
-                    Space::with_height(6),
-                    button(
-                        row![
-                            icon(btn_icon, 12.0, theme::TEXT_PRIMARY),
-                            text(if st.paused { "Resume" } else { "Pause" }).size(12),
-                        ]
-                        .spacing(6)
-                        .align_y(Alignment::Center)
-                        .width(Length::Fill),
-                    )
-                    .width(Length::Fill)
-                    .padding([8, 12])
-                    .style(theme::tonal_button)
-                    .on_press(Message::TogglePause),
+            button(
+                row![
+                    container(Space::new(6, 6)).style(theme::dock_dot_style(!st.paused)),
+                    icon(ic, 11.0, theme::TEXT_PRIMARY),
+                    text(label).size(11).color(theme::TEXT_PRIMARY),
                 ]
-                .spacing(4),
+                .spacing(6)
+                .align_y(Alignment::Center),
             )
-            .padding(14)
-            .width(Length::Fill)
-            .style(theme::spotlight_card_style)
+            .padding([6, 11])
+            .style(theme::tonal_button)
+            .on_press(Message::TogglePause)
+            .into()
         } else {
-            container(
-                column![
-                    row![
-                        text("Engine Off").size(12).color(theme::TEXT_SECONDARY),
-                        Space::with_width(Length::Fill),
-                        container(text("0 MB").size(10).color(theme::TEXT_SECONDARY))
-                            .padding([2, 7])
-                            .style(theme::subtle_pill_badge),
-                    ]
-                    .align_y(Alignment::Center),
-                    text("Idle in background")
-                        .size(11)
-                        .color(theme::TEXT_MUTED),
-                    Space::with_height(6),
-                    button(
-                        row![
-                            icon(IconKind::Play, 12.0, theme::ACCENT_DARK),
-                            text("Start engine").size(12),
-                        ]
-                        .spacing(6)
-                        .align_y(Alignment::Center)
-                        .width(Length::Fill),
-                    )
-                    .width(Length::Fill)
-                    .padding([8, 12])
-                    .style(theme::primary_button)
-                    .on_press(Message::StartDaemon),
+            button(
+                row![
+                    icon(IconKind::Play, 11.0, theme::ACCENT_DARK),
+                    text("Start").size(11),
                 ]
-                .spacing(4),
+                .spacing(5)
+                .align_y(Alignment::Center),
             )
-            .padding(14)
-            .width(Length::Fill)
-            .style(theme::spotlight_card_style)
+            .padding([6, 12])
+            .style(theme::primary_button)
+            .on_press(Message::StartDaemon)
+            .into()
         };
 
-        container(
+        let brand_group = row![
+            brand_logo_mark(28.0),
             column![
-                brand,
-                Space::with_height(18),
-                menu_section,
-                Space::with_height(16),
-                system_section,
-                Space::with_height(Length::Fill),
-                spotlight,
+                text("LumeRust").size(14).color(theme::TEXT_PRIMARY),
+                text(format!("v{CURRENT_VERSION}"))
+                    .size(10)
+                    .color(theme::TEXT_MUTED),
             ]
-            .height(Length::Fill),
+            .spacing(0),
+            Space::with_width(4),
+            status_pill,
+        ]
+        .spacing(8)
+        .align_y(Alignment::Center);
+
+        // Center: Reference-2 Floating Liquid Glass Tab Dock
+        let dock_tabs = container(
+            row![
+                self.dock_tab_btn("Dashboard", IconKind::Dashboard, NavTab::Overview),
+                self.dock_tab_btn("Wallpapers", IconKind::Wallpapers, NavTab::Wallpapers),
+                self.dock_tab_btn("Shaders", IconKind::Shaders, NavTab::Shaders),
+                self.dock_tab_btn("Playlist", IconKind::Playlist, NavTab::Playlist),
+                self.dock_tab_btn("Settings", IconKind::Settings, NavTab::Settings),
+            ]
+            .spacing(4)
+            .align_y(Alignment::Center),
         )
-        .width(204)
-        .height(Length::Fill)
-        .padding(12)
+        .padding([4, 6])
+        .style(theme::dock_tray_style);
+
+        // Right: Search + Refresh + Primary Import CTA
+        let actions = row![
+            text_input("Search", &self.search_query)
+                .on_input(Message::SearchChanged)
+                .padding([7, 13])
+                .style(theme::mono_input)
+                .width(140),
+            button(icon(IconKind::Refresh, 13.0, theme::TEXT_SECONDARY))
+                .padding([8, 10])
+                .style(theme::tonal_button)
+                .on_press(Message::Refresh),
+            button(
+                row![
+                    icon(IconKind::Plus, 12.0, theme::ACCENT_DARK),
+                    text("Import").size(12),
+                ]
+                .spacing(5)
+                .align_y(Alignment::Center),
+            )
+            .padding([7, 14])
+            .style(theme::primary_button)
+            .on_press(Message::ImportFiles),
+        ]
+        .spacing(6)
+        .align_y(Alignment::Center);
+
+        container(
+            row![
+                brand_group,
+                Space::with_width(Length::Fill),
+                dock_tabs,
+                Space::with_width(Length::Fill),
+                actions,
+            ]
+            .align_y(Alignment::Center)
+            .width(Length::Fill),
+        )
+        .padding([10, 14])
+        .width(Length::Fill)
         .style(theme::glass_chrome_style)
         .into()
     }
 
-    fn nav_btn(
+    fn dock_tab_btn(
         &self,
         label: &'static str,
         ic: IconKind,
         tab: NavTab,
-        count: Option<usize>,
     ) -> Element<'_, Message> {
         let active = self.active_tab == tab;
         let ic_col = if active {
@@ -1230,83 +1181,24 @@ impl LumeUi {
         } else {
             theme::TEXT_MUTED
         };
-        let mut r = row![icon(ic, 14.0, ic_col), text(label).size(13)]
-            .spacing(10)
-            .align_y(Alignment::Center);
-        if let Some(c) = count {
-            let pill = if active {
-                container(text(c.to_string()).size(10).color(theme::ACCENT_DARK))
-                    .padding([2, 7])
-                    .style(theme::white_pill_badge)
-            } else {
-                container(text(c.to_string()).size(10).color(theme::TEXT_SECONDARY))
-                    .padding([2, 7])
-                    .style(theme::subtle_pill_badge)
-            };
-            r = r.push(Space::with_width(Length::Fill)).push(pill);
-        }
-        button(r)
-            .width(Length::Fill)
-            .padding([9, 12])
-            .style(theme::nav_button(active))
-            .on_press(Message::SelectTab(tab))
-            .into()
-    }
-
-    fn view_workspace(&self) -> Element<'_, Message> {
-        // PINNED TOP BAR (stays anchored while content scrolls below!)
-        let breadcrumb = row![
-            text("LumeRust").size(11).color(theme::TEXT_MUTED),
-            text("/").size(11).color(theme::TEXT_MUTED),
-            text(self.active_tab.breadcrumb())
-                .size(11)
-                .color(theme::TEXT_PRIMARY),
-        ]
-        .spacing(6);
-
-        let pinned_header = container(
-            row![
-                column![
-                    breadcrumb,
-                    Space::with_height(2),
-                    text(self.active_tab.headline())
-                        .size(21)
-                        .color(theme::TEXT_PRIMARY),
-                ]
-                .spacing(0),
-                Space::with_width(Length::Fill),
-                text_input("Search", &self.search_query)
-                    .on_input(Message::SearchChanged)
-                    .padding([8, 14])
-                    .style(theme::mono_input)
-                    .width(180),
-                button(icon(IconKind::Refresh, 14.0, theme::TEXT_SECONDARY))
-                    .padding([9, 11])
-                    .style(theme::tonal_button)
-                    .on_press(Message::Refresh),
-                button(
-                    row![
-                        icon(IconKind::Plus, 13.0, theme::ACCENT_DARK),
-                        text("Import").size(12),
-                    ]
+        button(
+            column![
+                row![icon(ic, 13.0, ic_col), text(label).size(12)]
                     .spacing(6)
                     .align_y(Alignment::Center),
-                )
-                .padding([8, 16])
-                .style(theme::primary_button)
-                .on_press(Message::ImportFiles),
+                container(Space::new(14, 2)).style(theme::dock_dot_style(active)),
             ]
-            .spacing(8)
-            .align_y(Alignment::End),
+            .spacing(3)
+            .align_x(Alignment::Center),
         )
-        .padding(Padding {
-            top: 14.0,
-            right: 20.0,
-            bottom: 14.0,
-            left: 20.0,
-        })
-        .width(Length::Fill)
-        .style(theme::glass_chrome_style);
+        .padding([6, 12])
+        .style(theme::dock_tab_button(active))
+        .on_press(Message::SelectTab(tab))
+        .into()
+    }
+
+    fn view_workspace(&self, ease: f32) -> Element<'_, Message> {
+        let glide_top = (1.0 - ease) * 14.0;
 
         // Scrollable workspace body
         let mut body = column![].spacing(14);
@@ -1466,16 +1358,16 @@ impl LumeUi {
         body = body.push(content);
 
         let scroll_area = scrollable(body.padding(Padding {
-            top: 4.0,
-            right: 24.0,
-            bottom: 22.0,
-            left: 24.0,
+            top: 4.0 + glide_top,
+            right: 6.0,
+            bottom: 12.0,
+            left: 2.0,
         }))
         .style(theme::mono_scrollable)
         .height(Length::Fill)
         .width(Length::Fill);
 
-        container(column![pinned_header, scroll_area].height(Length::Fill))
+        container(scroll_area)
             .width(Length::Fill)
             .height(Length::Fill)
             .style(theme::workspace_style)
@@ -1483,25 +1375,20 @@ impl LumeUi {
     }
 
     fn view_overview(&self) -> Element<'_, Message> {
-        let left_col = column![
-            row![
-                container(self.view_hero_stage_card()).width(Length::FillPortion(1)),
-                container(self.view_telemetry_chart_card()).width(Length::FillPortion(1)),
-            ]
-            .spacing(14),
-            self.view_collection_panel(true),
+        let top_row = row![
+            container(self.view_hero_stage_card()).width(Length::FillPortion(4)),
+            container(self.view_telemetry_chart_card()).width(Length::FillPortion(5)),
+            container(self.view_quick_shaders_rail()).width(Length::FillPortion(4)),
         ]
-        .spacing(14)
-        .width(Length::FillPortion(7));
+        .spacing(12);
 
-        let right_col = column![
-            self.view_quick_shaders_rail(),
-            self.view_engine_detail_card(),
+        let bottom_row = row![
+            container(self.view_collection_panel(true)).width(Length::FillPortion(9)),
+            container(self.view_engine_detail_card()).width(Length::FillPortion(4)),
         ]
-        .spacing(14)
-        .width(Length::FillPortion(4));
+        .spacing(12);
 
-        row![left_col, right_col].spacing(14).into()
+        column![top_row, bottom_row].spacing(12).into()
     }
 
     fn view_hero_stage_card(&self) -> Element<'_, Message> {
